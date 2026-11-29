@@ -1,5 +1,5 @@
 import requests
-uas = ["Yurim Lee yurimlee.dev@gmail.com", "StockRadar/1.0 (yurimlee.dev@gmail.com)", "Mozilla/5.0 (compatible; StockRadar/1.0; +https://yurimingly.github.io/stockradar-web/) yurimlee.dev@gmail.com"]
+uas = ["StockRadar/1.0 (https://github.com/yurimingly/stockradar-web)", "yurimingly github.com/yurimingly", "StockRadar yurimingly@users.noreply.github.com"]
 for ua in uas:
     for u in ["https://www.sec.gov/files/company_tickers.json", "https://data.sec.gov/api/xbrl/companyfacts/CIK0000320193.json", "https://data.sec.gov/submissions/CIK0000320193.json"]:
         try:
