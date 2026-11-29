@@ -764,7 +764,9 @@ def bt_fund(sym):
     return out
 
 # Yahoo 연간 실적은 최근 4년치뿐이라, 미국 종목은 SEC(미국 증권거래위원회) 공시 데이터로 그 이전 해를 채움 (무료·10년 이상)
-SEC_UA = {"User-Agent": "Yurim Lee yurimingly@users.noreply.github.com", "Accept-Encoding": "gzip, deflate", "Accept": "application/json"}
+# SEC는 요청자 연락처(이메일)를 User-Agent에 적어야 받아 줌 → GitHub 비밀값 SEC_EMAIL 에서 읽음 (없으면 SEC는 건너뜀)
+SEC_EMAIL = os.environ.get("SEC_EMAIL", "").strip()
+SEC_UA = {"User-Agent": f"StockRadar/1.0 ({SEC_EMAIL})", "Accept-Encoding": "gzip, deflate"}
 SEC_TAGS = {"TotalRevenue": ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet", "RevenueFromContractWithCustomerIncludingAssessedTax"],
             "GrossProfit": ["GrossProfit"], "OperatingIncome": ["OperatingIncomeLoss"],
             "_ocf": ["NetCashProvidedByUsedInOperatingActivities"], "_capex": ["PaymentsToAcquirePropertyPlantAndEquipment"],
@@ -774,6 +776,7 @@ def sec_load_cik():
     global SEC_CIK
     if SEC_CIK is not None: return
     SEC_CIK = {}
+    if not SEC_EMAIL: print("sec skipped (no SEC_EMAIL)"); return
     for u in ["https://www.sec.gov/files/company_tickers.json", "https://www.sec.gov/include/ticker.txt"]:
         try:
             r = requests.get(u, headers=SEC_UA, timeout=30)
@@ -812,7 +815,11 @@ def bt_fetch(universe):
     """종목마다 10년 일봉 + 연간 실적을 한 번 받아 bt/ 에 저장 (한 번에 최대 120종목씩, 한 달 지나면 새로)"""
     os.makedirs(BT_DIR, exist_ok=True)
     sec_load_cik()
-    todo = [s for s in universe if stale("bt3:" + s, 30 * 86400) or not os.path.exists(os.path.join(BT_DIR, fname(s) + ".json"))][:120]
+    def need(s):
+        f = os.path.join(BT_DIR, fname(s) + ".json")
+        if stale("bt3:" + s, 30 * 86400) or not os.path.exists(f): return True
+        return bool(SEC_CIK) and not is_kr(s) and not s.startswith("^") and not (load(f) or {}).get("sec")   # SEC 이메일을 나중에 넣으면 예전 해 채우러 다시
+    todo = [s for s in universe if need(s)][:120]
     def one(sym):
         try:
             c = chart(sym, "10y", "1d"); f = bt_fund(sym) or {}
@@ -822,7 +829,7 @@ def bt_fetch(universe):
                     for k, v in sec_fund(sym).items():
                         if int(k) < yh_first - 200 * 86400: f[k] = v   # Yahoo에 없는 예전 해만 SEC로
                 except Exception as e: print("sec fail", sym, e)
-            if c: save(os.path.join(BT_DIR, fname(sym) + ".json"), {"t": c["t"], "c": c["c"], "f": f or {}}); mark("bt3:" + sym)
+            if c: save(os.path.join(BT_DIR, fname(sym) + ".json"), {"t": c["t"], "c": c["c"], "f": f or {}, "sec": bool(SEC_CIK)}); mark("bt3:" + sym)
         except Exception as e: print("bt fetch fail", sym, e)
     with ThreadPoolExecutor(4) as ex: list(ex.map(one, todo))
     have = sum(1 for s in universe if not stale("bt3:" + s, 30 * 86400))
