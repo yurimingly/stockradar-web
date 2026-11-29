@@ -707,6 +707,8 @@ def pick_score(r, m, ind=""):
     why.append(f"🟢{g}")
     if rg is not None: why.append(f"매출 {'+' if rg >= 0 else ''}{rg * 100:.0f}%")
     if om is not None: why.append(f"영업이익률 {om * 100:.0f}%" if om > 0 else "영업적자")
+    if (om is None or om <= 0) and fcf and fcf > 0:   # 장부상 적자지만 실제 현금은 벌고 있음 (주식보상 비용 등 현금이 안 나가는 비용 때문)
+        why.append(f"현금흐름 흑자 ${fcf / 1e9:.1f}B" if fcf >= 1e9 else f"현금흐름 흑자 ${fcf / 1e6:,.0f}M")
     if gm is not None: why.append(f"매출총이익률 {gm * 100:.0f}%")
     if fpe and fpe > 0: why.append(f"선행 PER {fpe:.0f}")
     if cap: why.append(f"시총 ${cap / 1e9:,.0f}B" if cap < 1e12 else f"시총 ${cap / 1e12:.1f}T")
@@ -870,7 +872,7 @@ def do_backtest(universe, rate):
     if have < len(universe) * 0.8: print("bt waiting for data"); return
     idx_p = path("btw", "index.json")
     old = load(idx_p, {}) or {}
-    if old.get("at") and NOW - old["at"] / 1000 < 6 * 86400 and old.get("n") == have and old.get("v") == 5: return   # 일주일에 한 번만
+    if old.get("at") and NOW - old["at"] / 1000 < 6 * 86400 and old.get("n") == have and old.get("v") == 6: return   # 일주일에 한 번만
     IND = load(path("ind.json"), {}) or {}
     data = {}
     for s in universe:
@@ -925,7 +927,7 @@ def do_backtest(universe, rate):
     done = [w for w in weeks if w["top"] and w.get("avg_r1y") is not None and w["sp"].get("r1y") is not None]
     summ = {"weeks": len(done), "avg1y": avg([w["avg_r1y"] for w in done]), "sp1y": avg([w["sp"]["r1y"] for w in done]),
             "beat": sum(1 for w in done if w["avg_r1y"] > w["sp"]["r1y"]), "empty": sum(1 for w in weeks if not w["top"])}
-    save(idx_p, {"at": int(NOW * 1000), "n": have, "v": 5, "first": weeks[-1]["d"] if weeks else None, "last": weeks[0]["d"] if weeks else None,
+    save(idx_p, {"at": int(NOW * 1000), "n": have, "v": 6, "first": weeks[-1]["d"] if weeks else None, "last": weeks[0]["d"] if weeks else None,
                  "years": years, "summary": summ})
     print("backtest", len(weeks), "weeks", weeks[-1]["d"] if weeks else "", summ)
 
