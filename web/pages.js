@@ -1335,8 +1335,9 @@ const SC = { scope: LS.get("scScope", 0), min: LS.get("scExact", 0), view: 0, we
 const SIG_COLOR = { 2: GOOD, 1: AMB, 0: "#3A3F52", "-1": "var(--red)" };
 async function renderScreener() {
   setHeader("🟢 매수 신호 많은 종목", true);
-  const viewChips = chipsHtml([[0, "🟢 지금 신호"], [1, "📅 주별 기록 · 맞았나?"]], SC.view || 0, "scv") + `<div style="height:6px"></div>`;
+  const viewChips = chipsHtml([[0, "🟢 지금 신호"], [1, "📅 주별 기록 · 맞았나?"], [2, "⭐ 추천 기록 · 5년 전이었다면"]], SC.view || 0, "scv") + `<div style="height:6px"></div>`;
   if (SC.view === 1) return renderSigHistory(viewChips);
+  if (SC.view === 2) return renderPickRecord(viewChips);
   $("#app").innerHTML = viewChips + chipsHtml([[0, "⭐ 내 종목"], [1, "🇺🇸 S&P 500"], [2, "전체"]], SC.scope, "scs") + `<div style="height:6px"></div>` +
     chipsHtml([[0, "전체"], [5, "🟢 5개"], [4, "🟢 4개"], [3, "🟢 3개"], [2, "🟢 2개"], [1, "🟢 1개"]], SC.min, "scm") + `<div id="scBody" style="margin-top:8px"><div class="spin">신호 불러오는 중…</div></div>`;
   bindChips($("#app"), "scv", v => { SC.view = v; renderScreener(); });
@@ -1376,6 +1377,44 @@ function pickCardHtml(p, mine) {
   h += (p.top || []).length ? p.top.slice(0, 5).map(x => row(x)).join("") : `<div class="small" style="padding:8px 0">지금은 조건을 다 채운 종목이 없어요.</div>`;
   if ((p.near || []).length) h += `<div class="small b" style="margin-top:10px">아깝게 빠진 종목 (조건 1개 모자람)</div>` + p.near.slice(0, 3).map(x => row(x, true)).join("");
   return h + `<div class="sub" style="margin-top:8px">추천이 아니라 조건에 맞는 종목을 골라 준 거예요. 실적 발표·뉴스를 꼭 같이 보세요.</div></div>`;
+}
+
+// ⭐ 추천 기록: ① 이 앱이 매주 실제로 골랐던 종목(그때 지표·이유 그대로) ② 같은 기준을 5년 전부터 매달 돌려 봤다면
+const PR = { sort: LS.get("prSort", 0) };
+async function renderPickRecord(viewChips) {
+  $("#app").innerHTML = viewChips + `<div id="prBody"><div class="spin">불러오는 중…</div></div>`;
+  bindChips($("#app"), "scv", v => { SC.view = v; renderScreener(); });
+  const [sig, idx, bt] = await Promise.all([data("signals.json", 600_000), data("history/picks/index.json", 600_000), data("backtest.json", 3600_000)]);
+  const mine = allStocks(), now = sym => sig?.rows?.[sym]?.p, spNow = sig?.bench?.["^GSPC"];
+  const pc = v => v == null ? "—" : `<b class="${cls(v)}">${pct(v)}</b>`;
+  let h = `<div class="card"><div class="b" style="font-size:16px">📌 이 앱이 실제로 골랐던 종목</div><div class="sub" style="margin-top:3px;line-height:1.5">매주 '지금 눈여겨볼 종목'을 그때 지표·이유 그대로 저장해요. 몇 년 뒤에 "그때 정말 좋은 회사였나?"를 확인하는 기록이에요. 지워지지 않아요.</div></div>`;
+  const weeks = await Promise.all((idx || []).slice(0, 12).map(w => data(`history/picks/${w.week}.json`, 3600_000)));
+  if (!weeks.filter(Boolean).length) h += note("첫 기록은 이번 주에 저장돼요.");
+  for (const w of weeks.filter(Boolean)) {
+    const rs = w.top.map(x => x.p && now(x.t) ? (now(x.t) / x.p - 1) * 100 : null).filter(v => v != null);
+    const avg = rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : null, sp = w.sp && spNow ? (spNow / w.sp - 1) * 100 : null;
+    h += `<div class="card"><div class="between"><b>${w.date} 에 고른 종목</b><span class="small">평균 ${pc(avg)} · S&P ${pc(sp)}</span></div>` +
+      (w.top.length ? w.top.map(x => `<div style="padding:8px 0;border-top:1px solid var(--line)" data-open="${esc(x.t)}" data-name="${esc(mine.get(x.t)?.ko || x.n || "")}">
+        <div class="between"><span><b>${esc(x.t)}</b> <span class="sub">${esc(mine.get(x.t)?.ko || x.n || "")}${indOf(x.t) ? " · " + esc(indOf(x.t)) : ""}</span></span><span class="small">${x.p ? money(x.p, x.t) : ""} → ${pc(x.p && now(x.t) ? (now(x.t) / x.p - 1) * 100 : null)}</span></div>
+        <div class="small" style="color:var(--sub);margin-top:2px">그때 이유: ${x.why.map(esc).join(" · ")}</div></div>`).join("") : `<div class="small" style="padding-top:6px">이 주엔 조건을 다 채운 종목이 없었어요.</div>`) + `</div>`;
+  }
+  h += `<div class="card" style="margin-top:14px"><div class="b" style="font-size:16px">⏪ 5년 전부터 이 앱을 썼다면?</div><div class="sub" style="margin-top:3px;line-height:1.5">지금과 같은 기준(초록 3개↑ + 튼튼한 회사)을 지난 5년 동안 매달 말에 그때 알 수 있던 데이터로만 돌려서, 그 달에 뽑혔을 종목 상위 5개를 보여줘요.</div></div>`;
+  if (!bt?.months) h += note("과거 데이터를 모으는 중이에요 (종목 650여 개 × 10년치). 몇 시간 안에 채워져요.");
+  else {
+    const s0 = bt.summary;
+    h += `<div class="card"><div class="small">뽑힌 종목을 사서 <b>1년</b> 들고 있었다면 (${s0.months}달 평균)</div>
+      <div style="font-size:22px;margin-top:4px">${pc(s0.avg1y)} <span class="sub" style="font-size:14px">vs S&P 500 ${pc(s0.sp1y)}</span></div>
+      <div class="small" style="margin-top:4px">${s0.months}달 중 <b>${s0.beat}달</b> S&P보다 좋았어요${s0.empty ? ` · 조건 맞는 종목이 없던 달 ${s0.empty}개` : ""}</div></div>`;
+    h += chipsHtml([[0, "수익률 높은 순"], [1, "날짜순 (최근부터)"]], PR.sort, "prs");
+    const ms = bt.months.filter(m => m.top.length).slice();
+    if (PR.sort === 0) ms.sort((a, b) => (b.avgNow ?? -1e9) - (a.avgNow ?? -1e9));
+    for (const m of ms) h += `<div class="card" style="padding:10px 14px;margin-bottom:6px"><div class="between"><b>${m.d.slice(0, 7)}</b><span class="small">지금까지 ${pc(m.avgNow)} · 1년 뒤 ${pc(m.avg1y)} <span class="sub">(S&P ${m.sp1y == null ? "—" : pct(m.sp1y)})</span></span></div>
+      <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">${m.top.map(x => `<span class="chip sm" data-open="${esc(x.t)}" data-name="${esc(mine.get(x.t)?.ko || "")}" style="color:var(--text)" title="${esc(x.why.join(" · "))}">${esc(x.t)} ${pc(x.rNow)}</span>`).join("")}</div>
+      <div class="small" style="color:var(--sub);margin-top:5px">${esc(m.top[0].t)} 그때 이유: ${m.top[0].why.map(esc).join(" · ")}</div></div>`;
+    h += note("주의: ① 지금 S&P 500에 들어 있는 종목으로만 돌려서, 그사이 망하거나 빠진 회사는 빠져 있어요(실제보다 좋게 나올 수 있음). ② 과거 실적은 연간 자료만 써요. ③ 선행 PER처럼 과거 값을 구할 수 없는 지표는 뺐어요.");
+  }
+  $("#prBody").innerHTML = h;
+  bindChips($("#prBody"), "prs", v => { PR.sort = v; LS.set("prSort", v); renderPickRecord(viewChips); });
 }
 
 // 주별 기록: 그 주에 초록이 켜졌던 종목을 그때 가격으로 저장해 두고, 지금까지 수익률로 '맞았는지' 확인

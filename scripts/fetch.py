@@ -18,7 +18,7 @@ data/
   hub.json             뉴스 모아보기 (미국·국내 증시·기업분석 연재) (30분마다)
   meta.json            각 항목을 언제 받았는지
 """
-import json, os, re, sys, time, urllib.parse, xml.etree.ElementTree as ET
+import bisect, json, os, re, sys, time, urllib.parse, xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 from concurrent.futures import ThreadPoolExecutor
 import requests
@@ -728,6 +728,128 @@ def do_picks(rows):
     print("picks", [(x["t"], x["score"]) for x in picks[:8]], "near", [(x["t"], x["fail"]) for x in near[:5]])
     return {"top": picks[:8], "near": near[:5]}
 
+# ───────── 추천 기록: 매주 '지금 눈여겨볼 종목'과 그때 지표·이유를 영구 저장 ─────────
+PICK_DIR = "history/picks"
+def pick_snapshot(picks, rows):
+    if not picks or not (picks.get("top") or picks.get("near")): return
+    kst = time.gmtime(NOW + 9 * 3600)
+    y, w, _ = __import__("datetime").date(kst.tm_year, kst.tm_mon, kst.tm_mday).isocalendar()
+    key = f"{y}-W{w:02d}"
+    os.makedirs(PICK_DIR, exist_ok=True)
+    idx = load(os.path.join(PICK_DIR, "index.json"), []) or []
+    if any(x["week"] == key for x in idx): return
+    def one(x): r = rows.get(x["t"]) or {}; return {**x, "p": r.get("p"), "n": r.get("n", ""), "s": r.get("s", [])}
+    snap = {"week": key, "date": time.strftime("%Y-%m-%d", kst), "at": int(NOW * 1000),
+            "sp": (rows.get("^GSPC") or {}).get("p"), "top": [one(x) for x in picks.get("top", [])[:8]], "near": [one(x) for x in picks.get("near", [])[:5]]}
+    save(os.path.join(PICK_DIR, key + ".json"), snap)
+    idx.insert(0, {"week": key, "date": snap["date"], "count": len(snap["top"])}); save(os.path.join(PICK_DIR, "index.json"), idx)
+    print("pick snapshot", key, [x["t"] for x in snap["top"]])
+
+# ───────── 5년 전에 이 앱을 썼다면? — 같은 기준을 과거 날짜마다 그때 알 수 있던 데이터로만 다시 돌려 봄 ─────────
+# 가격 신호: 그 날짜까지의 일봉·주봉만 사용 / 재무: 회계연도 끝 + 75일(발표 시차)이 지난 연간 실적만 사용 → 미래 정보 안 씀
+BT_DIR = path("bt")
+BT_TYPES = "annualTotalRevenue,annualGrossProfit,annualOperatingIncome,annualFreeCashFlow,annualDilutedAverageShares"
+
+def bt_fund(sym):
+    r = get(f"https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{urllib.parse.quote(sym)}"
+            f"?symbol={urllib.parse.quote(sym)}&type={BT_TYPES}&period1=1262304000&period2={int(NOW)}")
+    if not r or r.status_code != 200: return None
+    out = {}
+    for res in (r.json().get("timeseries") or {}).get("result") or []:
+        ty = ((res.get("meta") or {}).get("type") or [""])[0]
+        for v in res.get(ty) or []:
+            if not v or not v.get("asOfDate"): continue
+            d = int(time.mktime(time.strptime(v["asOfDate"], "%Y-%m-%d")))
+            out.setdefault(str(d), {})[ty.replace("annual", "")] = (v.get("reportedValue") or {}).get("raw")
+    return out
+
+def bt_fetch(universe):
+    """종목마다 10년 일봉 + 연간 실적을 한 번 받아 bt/ 에 저장 (한 번에 최대 120종목씩, 한 달 지나면 새로)"""
+    os.makedirs(BT_DIR, exist_ok=True)
+    todo = [s for s in universe if stale("bt:" + s, 30 * 86400) or not os.path.exists(os.path.join(BT_DIR, fname(s) + ".json"))][:120]
+    def one(sym):
+        try:
+            c = chart(sym, "10y", "1d"); f = bt_fund(sym)
+            if c: save(os.path.join(BT_DIR, fname(sym) + ".json"), {"t": c["t"], "c": c["c"], "f": f or {}}); mark("bt:" + sym)
+        except Exception as e: print("bt fetch fail", sym, e)
+    with ThreadPoolExecutor(6) as ex: list(ex.map(one, todo))
+    have = sum(1 for s in universe if os.path.exists(os.path.join(BT_DIR, fname(s) + ".json")))
+    print("bt fetch", len(todo), "have", have, "/", len(universe))
+    return have
+
+def bt_price(t, c, at):
+    i = bisect.bisect_right(t, at) - 1
+    return c[i] if i >= 0 else None
+
+def bt_fund_at(f, at, rate):
+    yrs = sorted(int(k) for k, v in f.items() if int(k) + 75 * 86400 <= at and v.get("TotalRevenue"))
+    if not yrs: return None
+    cur = f[str(yrs[-1])]; prev = f[str(yrs[-2])] if len(yrs) > 1 else {}
+    rev = cur.get("TotalRevenue"); m = {}
+    if prev.get("TotalRevenue"): m["rg"] = rev / prev["TotalRevenue"] - 1
+    if cur.get("GrossProfit") is not None: m["gm"] = cur["GrossProfit"] / rev
+    if cur.get("OperatingIncome") is not None: m["om"] = cur["OperatingIncome"] / rev
+    if cur.get("FreeCashFlow") is not None: m["fcf"] = cur["FreeCashFlow"]
+    m["_sh"] = cur.get("DilutedAverageShares"); m["_rate"] = rate
+    return m
+
+def do_backtest(universe, rate):
+    have = bt_fetch(universe)
+    if have < len(universe) * 0.8: print("bt waiting for data"); return
+    out_p = path("backtest.json")
+    old = load(out_p, {}) or {}
+    if old.get("at") and NOW - old["at"] / 1000 < 6 * 86400 and old.get("n") == have: return   # 일주일에 한 번만 다시 계산
+    data = {}
+    for s in universe:
+        d = load(os.path.join(BT_DIR, fname(s) + ".json"))
+        if d and d.get("t"): data[s] = d
+    spx = load(os.path.join(BT_DIR, fname("^GSPC") + ".json")) or {}
+    # 5년 전부터 매달 말일
+    dates = []
+    t0 = time.gmtime(NOW)
+    for k in range(60, 0, -1):
+        y, mth = t0.tm_year, t0.tm_mon - k
+        while mth <= 0: y -= 1; mth += 12
+        dates.append(int(time.mktime((y, mth, 28, 0, 0, 0, 0, 0, 0))))
+    months = []
+    for at in dates:
+        cands = []
+        for s, d in data.items():
+            if s.startswith("^"): continue
+            t, c = d["t"], d["c"]
+            i = bisect.bisect_right(t, at)
+            if i < 260: continue
+            px = c[i - 1]
+            daily = c[bisect.bisect_left(t, at - 366 * 86400):i]
+            wk = c[bisect.bisect_left(t, at - 5 * 365.25 * 86400):i][::-1][::5][::-1]   # 마지막 날부터 5거래일마다 ≈ 주봉
+            sig = price_signals(daily, wk, px, False, s)
+            if sum(1 for x in sig if x[2] == 2) < 3: continue
+            m = bt_fund_at(d.get("f") or {}, at, rate if is_kr(s) else 1)
+            if not m: continue
+            if m.get("_sh"): m["capUsd"] = px * m["_sh"] / m["_rate"]
+            sc, why, fails = pick_score({"s": sig}, m)
+            if fails: continue
+            nxt = bt_price(t, c, at + 365 * 86400) if at + 365 * 86400 < NOW else None
+            cands.append({"t": s, "score": sc, "why": why, "p": px, "p1y": nxt, "now": c[-1]})
+        cands.sort(key=lambda x: -x["score"])
+        top = cands[:5]
+        sp0 = bt_price(spx.get("t", []), spx.get("c", []), at)
+        sp1 = bt_price(spx.get("t", []), spx.get("c", []), at + 365 * 86400) if at + 365 * 86400 < NOW else None
+        spn = (spx.get("c") or [None])[-1]
+        months.append({"d": time.strftime("%Y-%m-%d", time.gmtime(at)), "top": top,
+                       "sp1y": (sp1 / sp0 - 1) * 100 if sp0 and sp1 else None, "spNow": (spn / sp0 - 1) * 100 if sp0 and spn else None})
+    def avg(l): l = [x for x in l if x is not None]; return sum(l) / len(l) if l else None
+    for mo in months:
+        for x in mo["top"]:
+            x["r1y"] = (x["p1y"] / x["p"] - 1) * 100 if x.get("p1y") else None
+            x["rNow"] = (x["now"] / x["p"] - 1) * 100
+        mo["avg1y"] = avg([x["r1y"] for x in mo["top"]]); mo["avgNow"] = avg([x["rNow"] for x in mo["top"]])
+    done = [m for m in months if m["top"] and m["avg1y"] is not None and m["sp1y"] is not None]
+    summ = {"months": len(done), "avg1y": avg([m["avg1y"] for m in done]), "sp1y": avg([m["sp1y"] for m in done]),
+            "beat": sum(1 for m in done if m["avg1y"] > m["sp1y"]), "empty": sum(1 for m in months if not m["top"])}
+    save(out_p, {"at": int(NOW * 1000), "n": have, "summary": summ, "months": months[::-1]})
+    print("backtest", summ)
+
 def do_signals(stocks, q):
     """내 목록 + S&P 500 전 종목의 신호를 계산해서 signals.json 으로 (앱·웹앱의 '매수 신호 많은 종목' 화면용)"""
     sp = load(path("sp500.json"), {}) or {}
@@ -763,6 +885,10 @@ def do_signals(stocks, q):
     bench = {b: rnd((q.get(b) or {}).get("price")) for b in BENCH}
     try: picks = do_picks(rows)
     except Exception as e: print("picks fail", e); picks = {}
+    try: pick_snapshot(picks, {**rows, "^GSPC": {"p": rnd((q.get("^GSPC") or {}).get("price"))}})
+    except Exception as e: print("pick snapshot fail", e)
+    try: do_backtest([s for s, r in rows.items() if not r.get("etf") and not s.startswith("^")] + ["^GSPC"], (q.get("KRW=X") or {}).get("price") or 1400)
+    except Exception as e: print("backtest fail", e)
     save(path("signals.json"), {"at": int(NOW * 1000), "rows": rows, "bench": bench, "picks": picks})
     weekly_snapshot(rows, bench)
     good = sorted(rows.items(), key=lambda kv: -sum(1 for x in kv[1]["s"] if x[2] == 2))[:5]
