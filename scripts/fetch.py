@@ -870,7 +870,7 @@ def do_backtest(universe, rate):
     if have < len(universe) * 0.8: print("bt waiting for data"); return
     idx_p = path("btw", "index.json")
     old = load(idx_p, {}) or {}
-    if old.get("at") and NOW - old["at"] / 1000 < 6 * 86400 and old.get("n") == have and old.get("v") == 4: return   # 일주일에 한 번만
+    if old.get("at") and NOW - old["at"] / 1000 < 6 * 86400 and old.get("n") == have and old.get("v") == 5: return   # 일주일에 한 번만
     IND = load(path("ind.json"), {}) or {}
     data = {}
     for s in universe:
@@ -915,7 +915,7 @@ def do_backtest(universe, rate):
         if cov < 30: continue
         cands.sort(key=lambda x: -x["score"])
         sp0 = bt_price(st, sc_, at)
-        weeks.append({"d": time.strftime("%Y-%m-%d", time.gmtime(at)), "cov": cov, "n": len(cands), "top": cands[:5], "sp": fwd(st, sc_, at, sp0)})
+        weeks.append({"d": time.strftime("%Y-%m-%d", time.gmtime(at)), "cov": cov, "n": len(cands), "top": cands[:20], "sp": fwd(st, sc_, at, sp0)})   # 통과한 종목 전부(최대 20)
     def avg(l): l = [x for x in l if x is not None]; return round(sum(l) / len(l), 2) if l else None
     for w in weeks:
         for k in list(H) + ["rNow"]: w["avg_" + k] = avg([x.get(k) for x in w["top"]])
@@ -925,7 +925,7 @@ def do_backtest(universe, rate):
     done = [w for w in weeks if w["top"] and w.get("avg_r1y") is not None and w["sp"].get("r1y") is not None]
     summ = {"weeks": len(done), "avg1y": avg([w["avg_r1y"] for w in done]), "sp1y": avg([w["sp"]["r1y"] for w in done]),
             "beat": sum(1 for w in done if w["avg_r1y"] > w["sp"]["r1y"]), "empty": sum(1 for w in weeks if not w["top"])}
-    save(idx_p, {"at": int(NOW * 1000), "n": have, "v": 4, "first": weeks[-1]["d"] if weeks else None, "last": weeks[0]["d"] if weeks else None,
+    save(idx_p, {"at": int(NOW * 1000), "n": have, "v": 5, "first": weeks[-1]["d"] if weeks else None, "last": weeks[0]["d"] if weeks else None,
                  "years": years, "summary": summ})
     print("backtest", len(weeks), "weeks", weeks[-1]["d"] if weeks else "", summ)
 
