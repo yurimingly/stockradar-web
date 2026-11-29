@@ -1638,3 +1638,33 @@ async function applyIpos() {
   applyIpos().then(applyFill); loadEconSoon(); loadXNew(); loadInd();
 })();
 document.addEventListener("visibilitychange", () => { if (!document.hidden && route().name === "home") refreshQuotes(false); });
+
+// ───────────── 🔍 종목 찾기 (어느 화면에서나) ─────────────
+// 내 목록(한글 이름·티커) → S&P 500 → Yahoo 검색 순으로 찾아서, 누르면 바로 상세 화면
+$("#searchBtn").onclick = () => {
+  sheet(`<div class="b" style="font-size:17px">🔍 종목 찾기</div><input id="gq" placeholder="예: 디웨이브, QBTS, 엔비디아, 삼성전자" autocomplete="off" style="margin-top:8px;font-size:16px"><div id="gh" style="margin-top:8px"></div>`, async el => {
+    const inp = $("#gq", el); inp.focus();
+    const sp = (await data("sp500.json", 6 * 3600_000))?.m || [];
+    const norm = t => (t || "").toLowerCase().replace(/[\s·.\-]/g, "");
+    let timer, seq = 0;
+    const row = (sym, name, tag) => `<div class="hit" data-gs="${esc(sym)}" data-gn="${esc(name || "")}"><b>${esc(sym)}</b> <span class="sub">${esc(name || "")}${indOf(sym) ? " · " + esc(indOf(sym)) : ""}</span>${tag ? ` <span class="small g">${tag}</span>` : ""}</div>`;
+    const bind = () => el.querySelectorAll("[data-gs]").forEach(d => d.onclick = () => { closeSheet(); openTicker(d.dataset.gs, d.dataset.gn); });
+    async function run() {
+      const q = inp.value.trim(), n = norm(q), my = ++seq;
+      if (!n) { $("#gh", el).innerHTML = `<div class="sub">한글 이름·영어 이름·티커 모두 돼요.</div>`; return; }
+      const seen = new Set(), out = [];
+      const mineT = new Set(S.sectors.flatMap(s => s.stocks.map(x => x.t)));
+      for (const st of allStocks().values()) if ((norm(st.t).includes(n) || norm(st.ko).includes(n)) && !seen.has(st.t)) { seen.add(st.t); out.push(row(st.t, st.ko, mineT.has(st.t) ? "✓ 내 목록" : "추천 목록")); }
+      for (const m of sp) if ((norm(m[0]).startsWith(n) || norm(m[1]).includes(n)) && !seen.has(m[0])) { seen.add(m[0]); out.push(row(m[0], m[1], "S&P 500")); }
+      $("#gh", el).innerHTML = out.slice(0, 30).join("") + (!/[가-힣]/.test(q) ? `<div class="spin" id="gRemote">더 찾는 중…</div>` : out.length ? "" : `<div class="sub">못 찾았어요. 영어 이름이나 티커로 찾아보세요 (예: D-Wave, QBTS).</div>`);
+      bind();
+      if (/[가-힣]/.test(q)) return;
+      const remote = await Y.search(q); if (my !== seq) return;
+      const extra = remote.filter(x => !seen.has(x.sym)).map(x => row(x.sym, x.name, x.exch || ""));
+      const r = $("#gRemote", el); if (r) r.outerHTML = extra.join("") || (out.length ? "" : `<div class="sub">못 찾았어요.</div>`);
+      bind();
+    }
+    inp.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 250); };
+    run();
+  });
+};
