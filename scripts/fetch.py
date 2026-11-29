@@ -681,19 +681,29 @@ def do_ind(stocks):
 
 # ───────── 추천: '좋은 회사가 크게 빠진' 종목 (예: 2022년 엔비디아) ─────────
 # 신호(초록)가 많이 켜졌는데 + 회사 자체는 튼튼한 것: 매출이 크고 빠르게 늘고, 이익을 내고, 마진이 높고, 덩치가 큰 회사
-def pick_score(r, m):
+# '제2의 엔비디아·팔란티어'를 찾는 거라 앞으로 커질 산업만 (석유·담배·카지노·은행·리츠 같은 성숙/사양 산업은 제외)
+FUTURE_IND = {"반도체", "반도체 장비·소재", "반도체·전자", "소프트웨어 (앱)", "소프트웨어 (인프라)", "소프트웨어 (시스템)", "인터넷 서비스", "인터넷 인프라",
+              "컴퓨터 하드웨어", "통신 장비", "전자 부품", "전자 장비", "계측·과학 장비", "데이터 처리", "IT 서비스", "결제", "금융 데이터·거래소", "게임",
+              "항공우주·방산", "생명공학", "바이오 장비·서비스", "의료기기", "진단·연구", "헬스케어 IT", "전기 장비", "중전기기",
+              "재생에너지 발전", "발전 (민자)", "우라늄", "태양광", "양자컴퓨팅", "위성통신", "우주 발사체", "우주 탐사", "우주 인프라", "위성 데이터",
+              "원자력 (소형원전)", "AI 데이터 분석", "리츠 (데이터센터)", "온라인 쇼핑", "온라인·종합 쇼핑", "전자제품 위탁생산", "산업 기계"}
+
+def pick_score(r, m, ind=""):
     g = sum(1 for x in r["s"] if x[2] == 2)
     rg, gm, om, fcf = m.get("rg"), m.get("gm"), m.get("om"), m.get("fcf")
     cap, fpe, peg, de = m.get("capUsd") or 0, m.get("fpe"), m.get("peg"), m.get("de")
     why, fails = [], []
+    if ind not in FUTURE_IND: fails.append("미래 산업 아님")
     if g < 3: fails.append("초록 3개 미만")
     if cap < 10e9: fails.append("시총 $100억 미만")
-    if rg is None or rg < 0.10: fails.append("매출 성장 10% 미만")
-    if gm is None or gm < 0.35: fails.append("매출총이익률 35% 미만")
+    if rg is None or rg < 0.20: fails.append("매출 성장 20% 미만")
+    if gm is None or gm < 0.45: fails.append("매출총이익률 45% 미만")
     if not ((om or 0) > 0 or (fcf or 0) > 0): fails.append("적자")
     if de is not None and de > 250: fails.append("부채 과다")
-    score = g * 10 + min(rg or 0, 1.0) * 30 + (gm or 0) * 10 + (5 if (om or 0) > 0.15 else 0) \
-            + (5 if fpe and 0 < fpe < 30 else 0) + (5 if peg and 0 < peg < 1.5 else 0) + min(cap / 1e11, 5)
+    # 점수: 성장 속도를 가장 크게, 그다음 수익성·싼 정도·신호
+    score = g * 6 + min(rg or 0, 1.5) * 40 + (gm or 0) * 15 + max(min(om or 0, 0.5), 0) * 20 \
+            + (6 if fpe and 0 < fpe < 35 else 0) + (6 if peg and 0 < peg < 1.5 else 0) + min(cap / 1e11, 5)
+    if ind: why.append(ind)
     why.append(f"🟢{g}")
     if rg is not None: why.append(f"매출 {'+' if rg >= 0 else ''}{rg * 100:.0f}%")
     if om is not None: why.append(f"영업이익률 {om * 100:.0f}%" if om > 0 else "영업적자")
@@ -703,6 +713,7 @@ def pick_score(r, m):
     return round(score, 1), why, fails
 
 def do_picks(rows):
+    IND = load(path("ind.json"), {}) or {}
     metrics = load(path("metrics.json"), {}) or {}
     fund = load(path("fund.json"), {}) or {}
     # S&P 500 중 내 목록 밖 종목: 초록 3개 이상인 것만 재무를 받아 둠 (일주일에 1번)
@@ -720,11 +731,11 @@ def do_picks(rows):
         if r.get("etf") or sym.startswith("^"): continue
         m = metrics.get(sym) or (fund.get(sym) or {}).get("raw")
         if not m: continue
-        sc, why, fails = pick_score(r, m)
+        sc, why, fails = pick_score(r, m, IND.get(sym, ""))
         item = {"t": sym, "score": sc, "why": why, "fail": fails}
         (picks if not fails else near).append(item)
     picks.sort(key=lambda x: -x["score"])
-    near = sorted([x for x in near if len(x["fail"]) == 1], key=lambda x: -x["score"])
+    near = sorted([x for x in near if len(x["fail"]) == 1 and "미래 산업 아님" not in x["fail"]], key=lambda x: -x["score"])
     print("picks", [(x["t"], x["score"]) for x in picks[:8]], "near", [(x["t"], x["fail"]) for x in near[:5]])
     return {"top": picks[:8], "near": near[:5]}
 
@@ -859,7 +870,8 @@ def do_backtest(universe, rate):
     if have < len(universe) * 0.8: print("bt waiting for data"); return
     idx_p = path("btw", "index.json")
     old = load(idx_p, {}) or {}
-    if old.get("at") and NOW - old["at"] / 1000 < 6 * 86400 and old.get("n") == have and old.get("v") == 3: return   # 일주일에 한 번만
+    if old.get("at") and NOW - old["at"] / 1000 < 6 * 86400 and old.get("n") == have and old.get("v") == 4: return   # 일주일에 한 번만
+    IND = load(path("ind.json"), {}) or {}
     data = {}
     for s in universe:
         d = load(os.path.join(BT_DIR, fname(s) + ".json"))
@@ -892,12 +904,12 @@ def do_backtest(universe, rate):
             px = c[i - 1]
             if m.get("_sh"): m["capUsd"] = px * m["_sh"] / m["_rate"]
             # 회사 조건부터 (빠름) → 통과한 종목만 가격 신호 계산
-            if (m.get("capUsd") or 0) < 10e9 or (m.get("rg") or -1) < 0.10 or (m.get("gm") or 0) < 0.35 or not ((m.get("om") or 0) > 0 or (m.get("fcf") or 0) > 0): continue
+            if IND.get(s, "") not in FUTURE_IND or (m.get("capUsd") or 0) < 10e9 or (m.get("rg") or -1) < 0.20 or (m.get("gm") or 0) < 0.45 or not ((m.get("om") or 0) > 0 or (m.get("fcf") or 0) > 0): continue
             daily = c[bisect.bisect_left(t, at - 366 * 86400):i]
             wk = c[bisect.bisect_left(t, at - 5 * 365.25 * 86400):i][::-1][::5][::-1]
             sig = price_signals(daily, wk, px, False, s)
             if sum(1 for x in sig if x[2] == 2) < 3: continue
-            score, why, fails = pick_score({"s": sig}, m)
+            score, why, fails = pick_score({"s": sig}, m, IND.get(s, ""))
             if fails: continue
             cands.append({"t": s, "score": score, "why": why, "s": sig, "p": px, **fwd(t, c, at, px)})
         if cov < 30: continue
@@ -913,7 +925,7 @@ def do_backtest(universe, rate):
     done = [w for w in weeks if w["top"] and w.get("avg_r1y") is not None and w["sp"].get("r1y") is not None]
     summ = {"weeks": len(done), "avg1y": avg([w["avg_r1y"] for w in done]), "sp1y": avg([w["sp"]["r1y"] for w in done]),
             "beat": sum(1 for w in done if w["avg_r1y"] > w["sp"]["r1y"]), "empty": sum(1 for w in weeks if not w["top"])}
-    save(idx_p, {"at": int(NOW * 1000), "n": have, "v": 3, "first": weeks[-1]["d"] if weeks else None, "last": weeks[0]["d"] if weeks else None,
+    save(idx_p, {"at": int(NOW * 1000), "n": have, "v": 4, "first": weeks[-1]["d"] if weeks else None, "last": weeks[0]["d"] if weeks else None,
                  "years": years, "summary": summ})
     print("backtest", len(weeks), "weeks", weeks[-1]["d"] if weeks else "", summ)
 
