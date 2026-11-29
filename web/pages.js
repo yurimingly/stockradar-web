@@ -1655,6 +1655,9 @@ $("#searchBtn").onclick = () => {
       const seen = new Set(), out = [];
       const mineT = new Set(S.sectors.flatMap(s => s.stocks.map(x => x.t)));
       for (const st of allStocks().values()) if ((norm(st.t).includes(n) || norm(st.ko).includes(n)) && !seen.has(st.t)) { seen.add(st.t); out.push(row(st.t, st.ko, mineT.has(st.t) ? "✓ 내 목록" : "추천 목록")); }
+      const sig = (await data("signals.json", 600_000))?.rows || {};
+      for (const [t, r] of Object.entries(sig)) if (!t.startsWith("^") && (norm(t).startsWith(n) || norm(r.n).includes(n)) && !seen.has(t)) { seen.add(t); out.push(row(t, r.n, r.sp ? "S&P 500" : "")); }
+      if (my !== seq) return;
       for (const m of sp) if ((norm(m[0]).startsWith(n) || norm(m[1]).includes(n)) && !seen.has(m[0])) { seen.add(m[0]); out.push(row(m[0], m[1], "S&P 500")); }
       $("#gh", el).innerHTML = out.slice(0, 30).join("") + (!/[가-힣]/.test(q) ? `<div class="spin" id="gRemote">더 찾는 중…</div>` : out.length ? "" : `<div class="sub">못 찾았어요. 영어 이름이나 티커로 찾아보세요 (예: D-Wave, QBTS).</div>`);
       bind();
