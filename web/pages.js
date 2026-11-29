@@ -1406,8 +1406,20 @@ async function renderPickRecord(viewChips) {
     if (!years.includes(PR.year)) PR.year = years[Math.min(1, years.length - 1)];   // 기본: 작년
     h += chipsHtml(years.map(y => [y, `${y}년`]), PR.year, "pry");
     const wl = (await data(`btw/${PR.year}.json`, 3600_000)) || [];
-    // 달마다 그 달 마지막 금요일 기준
-    const byM = {}; for (const w of wl) { const k = w.d.slice(0, 7); if (!byM[k] || byM[k].d < w.d) byM[k] = w; }
+    // 달마다: 그 달 모든 주(금요일)에 뽑혔던 종목을 합침. 같은 종목은 그 달 처음 뽑힌 날 기준 (가격·수익률도 그날부터)
+    const byM = {};
+    for (const w of wl.slice().sort((a, b) => a.d.localeCompare(b.d))) {
+      const k = w.d.slice(0, 7), m = byM[k] || (byM[k] = { d: k, weeks: 0, top: [], seen: new Set(), sp: w.sp, spD: w.d });
+      m.weeks++;
+      for (const x of w.top) if (!m.seen.has(x.t)) { m.seen.add(x.t); m.top.push({ ...x, d: w.d, spx: w.sp }); }
+    }
+    const avgK = (l, k) => { l = l.map(x => x[k]).filter(v => v != null); return l.length ? l.reduce((a, b) => a + b, 0) / l.length : null; };
+    for (const m of Object.values(byM)) {
+      m.top.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+      for (const k of ["r1m", "r3m", "r6m", "r1y", "rNow"]) { m["avg_" + k] = avgK(m.top, k); m.sp = m.sp || {}; }
+      // S&P도 각 종목이 뽑힌 날부터의 평균으로 맞춤
+      m.sp = Object.fromEntries(["r1m", "r3m", "r6m", "r1y", "rNow"].map(k => [k, avgK(m.top.map(x => x.spx || {}), k)]));
+    }
     const ms = Object.values(byM), withTop = ms.filter(m => m.top.length);
     const av = l => { l = l.filter(v => v != null); return l.length ? l.reduce((a, b) => a + b, 0) / l.length : null; };
     const y1 = av(withTop.map(m => m.avg_r1y)), sp1 = av(withTop.map(m => m.sp?.r1y)), yn = av(withTop.map(m => m.avg_rNow));
@@ -1420,15 +1432,15 @@ async function renderPickRecord(viewChips) {
     const HZ = [["r1m", "1개월"], ["r3m", "3개월"], ["r6m", "6개월"], ["r1y", "1년"], ["rNow", "지금"]];
     for (const m of list) {
       const rows = m.top.slice().sort((a, b) => (b.rNow ?? -1e9) - (a.rNow ?? -1e9));
-      h += `<div class="card fold" style="padding:10px 14px;margin-bottom:6px;cursor:pointer"><div class="between"><b>${m.d.slice(0, 7)}</b><span class="small">지금까지 ${pc(m.avg_rNow)} · 1년 뒤 ${pc(m.avg_r1y)} <span class="sub">(S&P ${m.sp?.r1y == null ? "—" : pct(m.sp.r1y)})</span></span></div>
+      h += `<div class="card fold" style="padding:10px 14px;margin-bottom:6px;cursor:pointer"><div class="between"><b>${m.d.slice(0, 7)} <span class="sub" style="font-weight:400">${rows.length}종목</span></b><span class="small">지금까지 ${pc(m.avg_rNow)} · 1년 뒤 ${pc(m.avg_r1y)} <span class="sub">(S&P ${m.sp?.r1y == null ? "—" : pct(m.sp.r1y)})</span></span></div>
         <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">${rows.map(x => `<span class="chip sm" style="color:var(--text)">${esc(x.t)} ${pc(x.rNow)}</span>`).join("")}</div>
         <div class="small tg" style="margin-top:6px;color:var(--accent)" data-c="종목별 이유·기간별 수익률 ▾">종목별 이유·기간별 수익률 ▾</div>
         <div class="more hidden" style="margin-top:8px">
-          <div class="sub">${m.d} (금) 기준 · 그때 조건 통과 ${m.n}개${m.n > 5 ? " 중 점수 상위 5" : ""}</div>
+          <div class="sub">그 달 매주 금요일마다 조건을 통과한 종목을 모두 모았어요. 수익률은 각 종목이 <b>처음 뽑힌 날</b>부터예요.</div>
           <table class="mini" style="width:100%;font-size:12px;margin-top:6px"><tr><th style="text-align:left">종목</th>${HZ.map(([, l]) => `<th>${l}</th>`).join("")}</tr>
           ${rows.map(x => `<tr data-open="${esc(x.t)}"><td style="text-align:left"><b>${esc(x.t)}</b></td>${HZ.map(([k]) => `<td class="${cls(x[k])}">${x[k] == null ? "—" : pct(x[k], 0)}</td>`).join("")}</tr>`).join("")}
           <tr><td style="text-align:left" class="sub">S&P 500</td>${HZ.map(([k]) => `<td class="sub">${m.sp?.[k] == null ? "—" : pct(m.sp[k], 0)}</td>`).join("")}</tr></table>
-          ${rows.map(x => `<div style="margin-top:8px;padding-top:6px;border-top:1px solid var(--line)" data-open="${esc(x.t)}" data-name="${esc(mine.get(x.t)?.ko || "")}"><b>${esc(x.t)}</b> <span class="sub">${esc(mine.get(x.t)?.ko || "")} · 그때 ${money(x.p, x.t)}</span>
+          ${rows.map(x => `<div style="margin-top:8px;padding-top:6px;border-top:1px solid var(--line)" data-open="${esc(x.t)}" data-name="${esc(mine.get(x.t)?.ko || "")}"><b>${esc(x.t)}</b> <span class="sub">${esc(mine.get(x.t)?.ko || "")} · ${x.d.slice(5).replace("-", "/")} 뽑힘 · 그때 ${money(x.p, x.t)}</span>
             <div class="small" style="margin-top:3px">이유: ${x.why.map(esc).join(" · ")}</div>
             <div class="chips" style="margin-top:4px;flex-wrap:wrap;overflow:visible">${(x.s || []).map(([n, v, st]) => `<span class="badge" style="background:${SIG_COLOR[st]};font-size:10.5px;padding:2px 6px">${esc(n)} ${esc(v)}</span>`).join("")}</div></div>`).join("")}
         </div></div>`;
