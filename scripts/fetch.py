@@ -764,21 +764,32 @@ def bt_fund(sym):
     return out
 
 # Yahoo 연간 실적은 최근 4년치뿐이라, 미국 종목은 SEC(미국 증권거래위원회) 공시 데이터로 그 이전 해를 채움 (무료·10년 이상)
-SEC_UA = {"User-Agent": "StockRadar personal app yurimingly@users.noreply.github.com"}
+SEC_UA = {"User-Agent": "Yurim Lee yurimingly@users.noreply.github.com", "Accept-Encoding": "gzip, deflate", "Accept": "application/json"}
 SEC_TAGS = {"TotalRevenue": ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet", "RevenueFromContractWithCustomerIncludingAssessedTax"],
             "GrossProfit": ["GrossProfit"], "OperatingIncome": ["OperatingIncomeLoss"],
             "_ocf": ["NetCashProvidedByUsedInOperatingActivities"], "_capex": ["PaymentsToAcquirePropertyPlantAndEquipment"],
             "DilutedAverageShares": ["WeightedAverageNumberOfDilutedSharesOutstanding"]}
 SEC_CIK = None
-def sec_fund(sym):
+def sec_load_cik():
     global SEC_CIK
-    if SEC_CIK is None:
-        try: SEC_CIK = {v["ticker"]: v["cik_str"] for v in S.get("https://www.sec.gov/files/company_tickers.json", headers=SEC_UA, timeout=30).json().values()}
-        except Exception as e: print("sec cik fail", e); SEC_CIK = {}
+    if SEC_CIK is not None: return
+    SEC_CIK = {}
+    for u in ["https://www.sec.gov/files/company_tickers.json", "https://www.sec.gov/include/ticker.txt"]:
+        try:
+            r = requests.get(u, headers=SEC_UA, timeout=30)
+            print("sec cik", u, r.status_code, len(r.text), r.text[:120].replace("\n", " ") if r.status_code != 200 else "")
+            if r.status_code != 200: continue
+            if u.endswith(".json"): SEC_CIK = {v["ticker"]: v["cik_str"] for v in r.json().values()}
+            else: SEC_CIK = {a.upper(): int(b) for a, b in (l.split("\t") for l in r.text.splitlines() if "\t" in l)}
+            if SEC_CIK: return
+        except Exception as e: print("sec cik fail", u, e)
+
+def sec_fund(sym):
+    if SEC_CIK is None: sec_load_cik()
     cik = SEC_CIK.get(sym.replace("-", "."), SEC_CIK.get(sym))
     if not cik: return {}
-    r = S.get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{int(cik):010d}.json", headers=SEC_UA, timeout=30)
-    if r.status_code != 200: return {}
+    r = requests.get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{int(cik):010d}.json", headers=SEC_UA, timeout=30)
+    if r.status_code != 200: print("sec facts", sym, r.status_code); return {}
     facts = (r.json().get("facts") or {}).get("us-gaap") or {}
     out = {}
     for key, tags in SEC_TAGS.items():
@@ -800,7 +811,8 @@ def sec_fund(sym):
 def bt_fetch(universe):
     """종목마다 10년 일봉 + 연간 실적을 한 번 받아 bt/ 에 저장 (한 번에 최대 120종목씩, 한 달 지나면 새로)"""
     os.makedirs(BT_DIR, exist_ok=True)
-    todo = [s for s in universe if stale("bt2:" + s, 30 * 86400) or not os.path.exists(os.path.join(BT_DIR, fname(s) + ".json"))][:120]
+    sec_load_cik()
+    todo = [s for s in universe if stale("bt3:" + s, 30 * 86400) or not os.path.exists(os.path.join(BT_DIR, fname(s) + ".json"))][:120]
     def one(sym):
         try:
             c = chart(sym, "10y", "1d"); f = bt_fund(sym) or {}
@@ -810,10 +822,10 @@ def bt_fetch(universe):
                     for k, v in sec_fund(sym).items():
                         if int(k) < yh_first - 200 * 86400: f[k] = v   # Yahoo에 없는 예전 해만 SEC로
                 except Exception as e: print("sec fail", sym, e)
-            if c: save(os.path.join(BT_DIR, fname(sym) + ".json"), {"t": c["t"], "c": c["c"], "f": f or {}}); mark("bt2:" + sym)
+            if c: save(os.path.join(BT_DIR, fname(sym) + ".json"), {"t": c["t"], "c": c["c"], "f": f or {}}); mark("bt3:" + sym)
         except Exception as e: print("bt fetch fail", sym, e)
-    with ThreadPoolExecutor(6) as ex: list(ex.map(one, todo))
-    have = sum(1 for s in universe if not stale("bt2:" + s, 30 * 86400))
+    with ThreadPoolExecutor(4) as ex: list(ex.map(one, todo))
+    have = sum(1 for s in universe if not stale("bt3:" + s, 30 * 86400))
     print("bt fetch", len(todo), "have", have, "/", len(universe))
     return have
 
