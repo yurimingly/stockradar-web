@@ -688,6 +688,12 @@ FUTURE_IND = {"반도체", "반도체 장비·소재", "반도체·전자", "소
               "재생에너지 발전", "발전 (민자)", "우라늄", "태양광", "양자컴퓨팅", "위성통신", "우주 발사체", "우주 탐사", "우주 인프라", "위성 데이터",
               "원자력 (소형원전)", "AI 데이터 분석", "리츠 (데이터센터)", "온라인 쇼핑", "온라인·종합 쇼핑", "전자제품 위탁생산", "산업 기계"}
 
+# 산업마다 원래 마진 구조가 달라서(소프트웨어 80% vs 전력장비 30%) 매출총이익률 기준을 산업별로 따로 둠
+GM_BAR = {**{k: 0.55 for k in ["소프트웨어 (앱)", "소프트웨어 (인프라)", "소프트웨어 (시스템)", "인터넷 서비스", "AI 데이터 분석", "게임", "금융 데이터·거래소", "결제", "헬스케어 IT", "데이터 처리"]},
+          **{k: 0.40 for k in ["반도체", "반도체 장비·소재", "반도체·전자", "생명공학", "바이오 장비·서비스", "의료기기", "진단·연구", "인터넷 인프라", "통신 장비", "계측·과학 장비"]}}
+GM_DEFAULT = 0.20   # 하드웨어·전력 장비·방산·우주·원전·에너지 등 '물건 만드는' 산업
+def gm_bar(ind): return GM_BAR.get(ind, GM_DEFAULT)
+
 def pick_score(r, m, ind=""):
     g = sum(1 for x in r["s"] if x[2] == 2)
     rg, gm, om, fcf = m.get("rg"), m.get("gm"), m.get("om"), m.get("fcf")
@@ -695,9 +701,9 @@ def pick_score(r, m, ind=""):
     why, fails = [], []
     if ind not in FUTURE_IND: fails.append("미래 산업 아님")
     if g < 3: fails.append("초록 3개 미만")
-    if cap < 10e9: fails.append("시총 $100억 미만")
-    if rg is None or rg < 0.20: fails.append("매출 성장 20% 미만")
-    if gm is None or gm < 0.45: fails.append("매출총이익률 45% 미만")
+    if cap < 5e9: fails.append("시총 $50억 미만")
+    if rg is None or rg < 0.15: fails.append("매출 성장 15% 미만")
+    if gm is None or gm < gm_bar(ind): fails.append(f"매출총이익률 {gm_bar(ind) * 100:.0f}% 미만")
     if not ((om or 0) > 0 or (fcf or 0) > 0): fails.append("적자")
     if de is not None and de > 250: fails.append("부채 과다")
     # 점수: 성장 속도를 가장 크게, 그다음 수익성·싼 정도·신호
@@ -872,7 +878,7 @@ def do_backtest(universe, rate):
     if have < len(universe) * 0.8: print("bt waiting for data"); return
     idx_p = path("btw", "index.json")
     old = load(idx_p, {}) or {}
-    if old.get("at") and NOW - old["at"] / 1000 < 6 * 86400 and old.get("n") == have and old.get("v") == 6: return   # 일주일에 한 번만
+    if old.get("at") and NOW - old["at"] / 1000 < 6 * 86400 and old.get("n") == have and old.get("v") == 7: return   # 일주일에 한 번만
     IND = load(path("ind.json"), {}) or {}
     data = {}
     for s in universe:
@@ -906,7 +912,7 @@ def do_backtest(universe, rate):
             px = c[i - 1]
             if m.get("_sh"): m["capUsd"] = px * m["_sh"] / m["_rate"]
             # 회사 조건부터 (빠름) → 통과한 종목만 가격 신호 계산
-            if IND.get(s, "") not in FUTURE_IND or (m.get("capUsd") or 0) < 10e9 or (m.get("rg") or -1) < 0.20 or (m.get("gm") or 0) < 0.45 or not ((m.get("om") or 0) > 0 or (m.get("fcf") or 0) > 0): continue
+            if IND.get(s, "") not in FUTURE_IND or (m.get("capUsd") or 0) < 5e9 or (m.get("rg") or -1) < 0.15 or (m.get("gm") or 0) < gm_bar(IND.get(s, "")) or not ((m.get("om") or 0) > 0 or (m.get("fcf") or 0) > 0): continue
             daily = c[bisect.bisect_left(t, at - 366 * 86400):i]
             wk = c[bisect.bisect_left(t, at - 5 * 365.25 * 86400):i][::-1][::5][::-1]
             sig = price_signals(daily, wk, px, False, s)
@@ -927,7 +933,7 @@ def do_backtest(universe, rate):
     done = [w for w in weeks if w["top"] and w.get("avg_r1y") is not None and w["sp"].get("r1y") is not None]
     summ = {"weeks": len(done), "avg1y": avg([w["avg_r1y"] for w in done]), "sp1y": avg([w["sp"]["r1y"] for w in done]),
             "beat": sum(1 for w in done if w["avg_r1y"] > w["sp"]["r1y"]), "empty": sum(1 for w in weeks if not w["top"])}
-    save(idx_p, {"at": int(NOW * 1000), "n": have, "v": 6, "first": weeks[-1]["d"] if weeks else None, "last": weeks[0]["d"] if weeks else None,
+    save(idx_p, {"at": int(NOW * 1000), "n": have, "v": 7, "first": weeks[-1]["d"] if weeks else None, "last": weeks[0]["d"] if weeks else None,
                  "years": years, "summary": summ})
     print("backtest", len(weeks), "weeks", weeks[-1]["d"] if weeks else "", summ)
 

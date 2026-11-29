@@ -1373,7 +1373,7 @@ function pickCardHtml(p, mine) {
     <div class="between"><span><b>${esc(x.t)}</b> <span class="sub">${esc(nm(x.t))}${indOf(x.t) ? " · " + esc(indOf(x.t)) : ""}</span></span>${fail ? `<span class="small" style="color:${AMB}">${esc(x.fail[0])}</span>` : ""}</div>
     <div class="small" style="margin-top:3px;color:var(--sub)">${x.why.map(esc).join(" · ")}</div></div>`;
   let h = `<div class="card" style="border:1.5px solid ${GOOD}"><div class="b" style="font-size:16px">⭐ 지금 눈여겨볼 종목</div>
-    <div class="sub" style="margin:3px 0 6px;line-height:1.5">'제2의 엔비디아·팔란티어' 찾기: <b>앞으로 커질 산업</b>(AI·반도체·소프트웨어·바이오·우주·전력 인프라 등)에서 <b>매출 20%↑ 성장 · 흑자(영업이익 또는 현금흐름) · 매출총이익률 45%↑ · 시총 $100억↑</b>인 회사가 <b>초록 3개↑</b>로 크게 빠졌을 때만 골라요. 석유·카지노·은행 같은 성숙 산업은 빼요.</div>`;
+    <div class="sub" style="margin:3px 0 6px;line-height:1.5">'제2의 엔비디아·팔란티어' 찾기: <b>앞으로 커질 산업</b>(AI·반도체·소프트웨어·바이오·우주·전력 인프라 등)에서 <b>매출 15%↑ 성장 · 흑자(영업이익 또는 현금흐름) · 산업에 맞는 마진(소프트웨어 55%↑ · 반도체·바이오 40%↑ · 하드웨어·전력·방산 20%↑) · 시총 $50억↑</b>인 회사가 <b>초록 3개↑</b>로 크게 빠졌을 때만 골라요. 석유·카지노·은행 같은 성숙 산업은 빼요.</div>`;
   h += (p.top || []).length ? p.top.slice(0, 5).map(x => row(x)).join("") : `<div class="small" style="padding:8px 0">지금은 조건을 다 채운 종목이 없어요.</div>`;
   if ((p.near || []).length) h += `<div class="small b" style="margin-top:10px">아깝게 빠진 종목 (조건 1개 모자람)</div>` + p.near.slice(0, 3).map(x => row(x, true)).join("");
   return h + `<div class="sub" style="margin-top:8px">추천이 아니라 조건에 맞는 종목을 골라 준 거예요. 실적 발표·뉴스를 꼭 같이 보세요.</div></div>`;
