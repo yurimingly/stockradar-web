@@ -814,8 +814,8 @@ def sec_fund(sym):
                     if it.get("form") not in ("10-K", "10-K/A") or not it.get("start") or not it.get("end"): continue
                     st, en = (int(time.mktime(time.strptime(it[x], "%Y-%m-%d"))) for x in ("start", "end"))
                     if not 330 * 86400 <= en - st <= 400 * 86400: continue
-                    got.setdefault(en, it["val"])          # 같은 해는 처음 나온 값
-            if got: break                                   # 앞 태그로 찾았으면 다음 태그는 안 봄
+                    got.setdefault(en, it["val"])          # 같은 해는 앞 태그·처음 나온 값 우선
+            # 회사마다 해마다 쓰는 태그가 바뀌어서(예: 2018년 회계기준 변경) 모든 태그를 합침
         for en, v in got.items(): out.setdefault(str(en), {})[key] = v
     for k, v in out.items():
         if v.get("_ocf") is not None and v.get("_capex") is not None: v["FreeCashFlow"] = v["_ocf"] - v["_capex"]
@@ -828,7 +828,7 @@ def bt_fetch(universe):
     sec_load_cik()
     def need(s):
         f = os.path.join(BT_DIR, fname(s) + ".json")
-        if stale("bt3:" + s, 30 * 86400) or not os.path.exists(f): return True
+        if stale("bt4:" + s, 30 * 86400) or not os.path.exists(f): return True
         return bool(SEC_CIK) and not is_kr(s) and not s.startswith("^") and not (load(f) or {}).get("sec")   # SEC 이메일을 나중에 넣으면 예전 해 채우러 다시
     todo = [s for s in universe if need(s)][:120]
     def one(sym):
@@ -840,10 +840,10 @@ def bt_fetch(universe):
                     for k, v in sec_fund(sym).items():
                         if int(k) < yh_first - 200 * 86400: f[k] = v   # Yahoo에 없는 예전 해만 SEC로
                 except Exception as e: print("sec fail", sym, e)
-            if c: save(os.path.join(BT_DIR, fname(sym) + ".json"), {"t": c["t"], "c": c["c"], "f": f or {}, "sec": bool(SEC_CIK)}); mark("bt3:" + sym)
+            if c: save(os.path.join(BT_DIR, fname(sym) + ".json"), {"t": c["t"], "c": c["c"], "f": f or {}, "sec": bool(SEC_CIK)}); mark("bt4:" + sym)
         except Exception as e: print("bt fetch fail", sym, e)
     with ThreadPoolExecutor(4) as ex: list(ex.map(one, todo))
-    have = sum(1 for s in universe if not stale("bt3:" + s, 30 * 86400))
+    have = sum(1 for s in universe if not stale("bt4:" + s, 30 * 86400))
     print("bt fetch", len(todo), "have", have, "/", len(universe))
     return have
 
@@ -853,7 +853,7 @@ def bt_price(t, c, at):
 
 def bt_fund_at(f, at, rate):
     yrs = sorted(int(k) for k, v in f.items() if int(k) + 75 * 86400 <= at and v.get("TotalRevenue"))
-    if not yrs: return None
+    if not yrs or yrs[-1] < at - 500 * 86400: return None   # 1년 넘게 지난 실적만 있으면 그때 자료가 빠진 것 → 안 씀
     cur = f[str(yrs[-1])]; prev = f[str(yrs[-2])] if len(yrs) > 1 else {}
     rev = cur.get("TotalRevenue"); m = {}
     if prev.get("TotalRevenue"): m["rg"] = rev / prev["TotalRevenue"] - 1
