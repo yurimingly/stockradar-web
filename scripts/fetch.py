@@ -853,24 +853,32 @@ def bt_fund_at(f, at, rate):
     return m
 
 def do_backtest(universe, rate):
+    """매주 금요일마다(최대 9년 전부터) '그때 이 앱이 뽑았을 종목'을 계산 → 앱에서 원하는 날짜를 골라 볼 수 있게.
+    연도별 파일(bt/YYYY.json)로 나눠 저장해서 폰은 고른 해만 받음."""
     have = bt_fetch(universe)
     if have < len(universe) * 0.8: print("bt waiting for data"); return
-    out_p = path("backtest.json")
-    old = load(out_p, {}) or {}
-    if old.get("at") and NOW - old["at"] / 1000 < 6 * 86400 and old.get("n") == have and old.get("v") == 2: return   # 일주일에 한 번만 다시 계산
+    idx_p = path("btw", "index.json")
+    old = load(idx_p, {}) or {}
+    if old.get("at") and NOW - old["at"] / 1000 < 6 * 86400 and old.get("n") == have and old.get("v") == 3: return   # 일주일에 한 번만
     data = {}
     for s in universe:
         d = load(os.path.join(BT_DIR, fname(s) + ".json"))
         if d and d.get("t"): data[s] = d
-    spx = load(os.path.join(BT_DIR, fname("^GSPC") + ".json")) or {}
-    # 9년 전부터 매달 말일 (원하는 연도를 골라 볼 수 있게)
-    dates = []
-    t0 = time.gmtime(NOW)
-    for k in range(108, 0, -1):
-        y, mth = t0.tm_year, t0.tm_mon - k
-        while mth <= 0: y -= 1; mth += 12
-        dates.append(int(time.mktime((y, mth, 28, 0, 0, 0, 0, 0, 0))))
-    months = []
+    spx = data.get("^GSPC") or {}
+    st, sc_ = spx.get("t", []), spx.get("c", [])
+    H = {"r1m": 30, "r3m": 91, "r6m": 182, "r1y": 365}
+    def fwd(t, c, at, p0):
+        out = {}
+        for k, dd in H.items():
+            if at + dd * 86400 < NOW:
+                p1 = bt_price(t, c, at + dd * 86400)
+                if p1 and p0: out[k] = round((p1 / p0 - 1) * 100, 2)
+        if c and p0: out["rNow"] = round((c[-1] / p0 - 1) * 100, 2)
+        return out
+    # 매주 금요일 (UTC 기준), 최근 → 9년 전
+    last_fri = NOW - ((time.gmtime(NOW).tm_wday - 4) % 7) * 86400
+    dates = [int(last_fri - k * 7 * 86400) // 86400 * 86400 + 20 * 3600 for k in range(0, 52 * 9)]
+    weeks = []
     for at in dates:
         cands, cov = [], 0
         for s, d in data.items():
@@ -878,38 +886,36 @@ def do_backtest(universe, rate):
             t, c = d["t"], d["c"]
             i = bisect.bisect_right(t, at)
             if i < 260: continue
-            px = c[i - 1]
-            daily = c[bisect.bisect_left(t, at - 366 * 86400):i]
-            wk = c[bisect.bisect_left(t, at - 5 * 365.25 * 86400):i][::-1][::5][::-1]   # 마지막 날부터 5거래일마다 ≈ 주봉
             m = bt_fund_at(d.get("f") or {}, at, rate if is_kr(s) else 1)
             if not m: continue
-            cov += 1                                    # 그 날짜에 실적 자료가 있던 종목 수
+            cov += 1
+            px = c[i - 1]
+            if m.get("_sh"): m["capUsd"] = px * m["_sh"] / m["_rate"]
+            # 회사 조건부터 (빠름) → 통과한 종목만 가격 신호 계산
+            if (m.get("capUsd") or 0) < 10e9 or (m.get("rg") or -1) < 0.10 or (m.get("gm") or 0) < 0.35 or not ((m.get("om") or 0) > 0 or (m.get("fcf") or 0) > 0): continue
+            daily = c[bisect.bisect_left(t, at - 366 * 86400):i]
+            wk = c[bisect.bisect_left(t, at - 5 * 365.25 * 86400):i][::-1][::5][::-1]
             sig = price_signals(daily, wk, px, False, s)
             if sum(1 for x in sig if x[2] == 2) < 3: continue
-            if m.get("_sh"): m["capUsd"] = px * m["_sh"] / m["_rate"]
-            sc, why, fails = pick_score({"s": sig}, m)
+            score, why, fails = pick_score({"s": sig}, m)
             if fails: continue
-            nxt = bt_price(t, c, at + 365 * 86400) if at + 365 * 86400 < NOW else None
-            cands.append({"t": s, "score": sc, "why": why, "p": px, "p1y": nxt, "now": c[-1]})
+            cands.append({"t": s, "score": score, "why": why, "s": sig, "p": px, **fwd(t, c, at, px)})
+        if cov < 30: continue
         cands.sort(key=lambda x: -x["score"])
-        top = cands[:5]
-        sp0 = bt_price(spx.get("t", []), spx.get("c", []), at)
-        sp1 = bt_price(spx.get("t", []), spx.get("c", []), at + 365 * 86400) if at + 365 * 86400 < NOW else None
-        spn = (spx.get("c") or [None])[-1]
-        months.append({"d": time.strftime("%Y-%m-%d", time.gmtime(at)), "top": top, "cov": cov,
-                       "sp1y": (sp1 / sp0 - 1) * 100 if sp0 and sp1 else None, "spNow": (spn / sp0 - 1) * 100 if sp0 and spn else None})
-    def avg(l): l = [x for x in l if x is not None]; return sum(l) / len(l) if l else None
-    for mo in months:
-        for x in mo["top"]:
-            x["r1y"] = (x["p1y"] / x["p"] - 1) * 100 if x.get("p1y") else None
-            x["rNow"] = (x["now"] / x["p"] - 1) * 100
-        mo["avg1y"] = avg([x["r1y"] for x in mo["top"]]); mo["avgNow"] = avg([x["rNow"] for x in mo["top"]])
-    months = [m for m in months if m["cov"] >= 30]   # 실적 자료가 너무 적던 옛날 달은 뺌
-    done = [m for m in months if m["top"] and m["avg1y"] is not None and m["sp1y"] is not None]
-    summ = {"months": len(done), "avg1y": avg([m["avg1y"] for m in done]), "sp1y": avg([m["sp1y"] for m in done]),
-            "beat": sum(1 for m in done if m["avg1y"] > m["sp1y"]), "empty": sum(1 for m in months if not m["top"])}
-    save(out_p, {"at": int(NOW * 1000), "n": have, "v": 2, "summary": summ, "months": months[::-1]})
-    print("backtest", summ)
+        sp0 = bt_price(st, sc_, at)
+        weeks.append({"d": time.strftime("%Y-%m-%d", time.gmtime(at)), "cov": cov, "n": len(cands), "top": cands[:5], "sp": fwd(st, sc_, at, sp0)})
+    def avg(l): l = [x for x in l if x is not None]; return round(sum(l) / len(l), 2) if l else None
+    for w in weeks:
+        for k in list(H) + ["rNow"]: w["avg_" + k] = avg([x.get(k) for x in w["top"]])
+    os.makedirs(path("btw"), exist_ok=True)
+    years = sorted({w["d"][:4] for w in weeks})
+    for y in years: save(path("btw", y + ".json"), [w for w in weeks if w["d"].startswith(y)])
+    done = [w for w in weeks if w["top"] and w.get("avg_r1y") is not None and w["sp"].get("r1y") is not None]
+    summ = {"weeks": len(done), "avg1y": avg([w["avg_r1y"] for w in done]), "sp1y": avg([w["sp"]["r1y"] for w in done]),
+            "beat": sum(1 for w in done if w["avg_r1y"] > w["sp"]["r1y"]), "empty": sum(1 for w in weeks if not w["top"])}
+    save(idx_p, {"at": int(NOW * 1000), "n": have, "v": 3, "first": weeks[-1]["d"] if weeks else None, "last": weeks[0]["d"] if weeks else None,
+                 "years": years, "summary": summ})
+    print("backtest", len(weeks), "weeks", weeks[-1]["d"] if weeks else "", summ)
 
 def do_signals(stocks, q):
     """내 목록 + S&P 500 전 종목의 신호를 계산해서 signals.json 으로 (앱·웹앱의 '매수 신호 많은 종목' 화면용)"""
