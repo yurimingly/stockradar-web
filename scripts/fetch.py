@@ -857,22 +857,22 @@ def do_backtest(universe, rate):
     if have < len(universe) * 0.8: print("bt waiting for data"); return
     out_p = path("backtest.json")
     old = load(out_p, {}) or {}
-    if old.get("at") and NOW - old["at"] / 1000 < 6 * 86400 and old.get("n") == have: return   # 일주일에 한 번만 다시 계산
+    if old.get("at") and NOW - old["at"] / 1000 < 6 * 86400 and old.get("n") == have and old.get("v") == 2: return   # 일주일에 한 번만 다시 계산
     data = {}
     for s in universe:
         d = load(os.path.join(BT_DIR, fname(s) + ".json"))
         if d and d.get("t"): data[s] = d
     spx = load(os.path.join(BT_DIR, fname("^GSPC") + ".json")) or {}
-    # 5년 전부터 매달 말일
+    # 9년 전부터 매달 말일 (원하는 연도를 골라 볼 수 있게)
     dates = []
     t0 = time.gmtime(NOW)
-    for k in range(60, 0, -1):
+    for k in range(108, 0, -1):
         y, mth = t0.tm_year, t0.tm_mon - k
         while mth <= 0: y -= 1; mth += 12
         dates.append(int(time.mktime((y, mth, 28, 0, 0, 0, 0, 0, 0))))
     months = []
     for at in dates:
-        cands = []
+        cands, cov = [], 0
         for s, d in data.items():
             if s.startswith("^"): continue
             t, c = d["t"], d["c"]
@@ -881,10 +881,11 @@ def do_backtest(universe, rate):
             px = c[i - 1]
             daily = c[bisect.bisect_left(t, at - 366 * 86400):i]
             wk = c[bisect.bisect_left(t, at - 5 * 365.25 * 86400):i][::-1][::5][::-1]   # 마지막 날부터 5거래일마다 ≈ 주봉
-            sig = price_signals(daily, wk, px, False, s)
-            if sum(1 for x in sig if x[2] == 2) < 3: continue
             m = bt_fund_at(d.get("f") or {}, at, rate if is_kr(s) else 1)
             if not m: continue
+            cov += 1                                    # 그 날짜에 실적 자료가 있던 종목 수
+            sig = price_signals(daily, wk, px, False, s)
+            if sum(1 for x in sig if x[2] == 2) < 3: continue
             if m.get("_sh"): m["capUsd"] = px * m["_sh"] / m["_rate"]
             sc, why, fails = pick_score({"s": sig}, m)
             if fails: continue
@@ -895,7 +896,7 @@ def do_backtest(universe, rate):
         sp0 = bt_price(spx.get("t", []), spx.get("c", []), at)
         sp1 = bt_price(spx.get("t", []), spx.get("c", []), at + 365 * 86400) if at + 365 * 86400 < NOW else None
         spn = (spx.get("c") or [None])[-1]
-        months.append({"d": time.strftime("%Y-%m-%d", time.gmtime(at)), "top": top,
+        months.append({"d": time.strftime("%Y-%m-%d", time.gmtime(at)), "top": top, "cov": cov,
                        "sp1y": (sp1 / sp0 - 1) * 100 if sp0 and sp1 else None, "spNow": (spn / sp0 - 1) * 100 if sp0 and spn else None})
     def avg(l): l = [x for x in l if x is not None]; return sum(l) / len(l) if l else None
     for mo in months:
@@ -903,10 +904,11 @@ def do_backtest(universe, rate):
             x["r1y"] = (x["p1y"] / x["p"] - 1) * 100 if x.get("p1y") else None
             x["rNow"] = (x["now"] / x["p"] - 1) * 100
         mo["avg1y"] = avg([x["r1y"] for x in mo["top"]]); mo["avgNow"] = avg([x["rNow"] for x in mo["top"]])
+    months = [m for m in months if m["cov"] >= 30]   # 실적 자료가 너무 적던 옛날 달은 뺌
     done = [m for m in months if m["top"] and m["avg1y"] is not None and m["sp1y"] is not None]
     summ = {"months": len(done), "avg1y": avg([m["avg1y"] for m in done]), "sp1y": avg([m["sp1y"] for m in done]),
             "beat": sum(1 for m in done if m["avg1y"] > m["sp1y"]), "empty": sum(1 for m in months if not m["top"])}
-    save(out_p, {"at": int(NOW * 1000), "n": have, "summary": summ, "months": months[::-1]})
+    save(out_p, {"at": int(NOW * 1000), "n": have, "v": 2, "summary": summ, "months": months[::-1]})
     print("backtest", summ)
 
 def do_signals(stocks, q):
