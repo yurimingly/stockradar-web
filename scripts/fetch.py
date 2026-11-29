@@ -679,6 +679,55 @@ def do_ind(stocks):
     print("ind", len(out), "missing", len(miss), miss[:15])
     return out
 
+# ───────── 추천: '좋은 회사가 크게 빠진' 종목 (예: 2022년 엔비디아) ─────────
+# 신호(초록)가 많이 켜졌는데 + 회사 자체는 튼튼한 것: 매출이 크고 빠르게 늘고, 이익을 내고, 마진이 높고, 덩치가 큰 회사
+def pick_score(r, m):
+    g = sum(1 for x in r["s"] if x[2] == 2)
+    rg, gm, om, fcf = m.get("rg"), m.get("gm"), m.get("om"), m.get("fcf")
+    cap, fpe, peg, de = m.get("capUsd") or 0, m.get("fpe"), m.get("peg"), m.get("de")
+    why, fails = [], []
+    if g < 3: fails.append("초록 3개 미만")
+    if cap < 10e9: fails.append("시총 $100억 미만")
+    if rg is None or rg < 0.10: fails.append("매출 성장 10% 미만")
+    if gm is None or gm < 0.35: fails.append("매출총이익률 35% 미만")
+    if not ((om or 0) > 0 or (fcf or 0) > 0): fails.append("적자")
+    if de is not None and de > 250: fails.append("부채 과다")
+    score = g * 10 + min(rg or 0, 1.0) * 30 + (gm or 0) * 10 + (5 if (om or 0) > 0.15 else 0) \
+            + (5 if fpe and 0 < fpe < 30 else 0) + (5 if peg and 0 < peg < 1.5 else 0) + min(cap / 1e11, 5)
+    why.append(f"🟢{g}")
+    if rg is not None: why.append(f"매출 {'+' if rg >= 0 else ''}{rg * 100:.0f}%")
+    if om is not None: why.append(f"영업이익률 {om * 100:.0f}%" if om > 0 else "영업적자")
+    if gm is not None: why.append(f"매출총이익률 {gm * 100:.0f}%")
+    if fpe and fpe > 0: why.append(f"선행 PER {fpe:.0f}")
+    if cap: why.append(f"시총 ${cap / 1e9:,.0f}B" if cap < 1e12 else f"시총 ${cap / 1e12:.1f}T")
+    return round(score, 1), why, fails
+
+def do_picks(rows):
+    metrics = load(path("metrics.json"), {}) or {}
+    fund = load(path("fund.json"), {}) or {}
+    # S&P 500 중 내 목록 밖 종목: 초록 3개 이상인 것만 재무를 받아 둠 (일주일에 1번)
+    need = [s for s, r in rows.items() if s not in metrics and not r.get("etf") and sum(1 for x in r["s"] if x[2] == 2) >= 3
+            and (NOW - (fund.get(s) or {}).get("at", 0)) > 7 * 86400]
+    def get(sym):
+        try:
+            sm = summary(sym, False, 1, rows[sym].get("p") or 0)
+            if sm: fund[sym] = {"at": NOW, "raw": sm["raw"]}
+        except Exception as e: print("fund fail", sym, e)
+    with ThreadPoolExecutor(4) as ex: list(ex.map(get, need[:80]))
+    save(path("fund.json"), fund)
+    picks, near = [], []
+    for sym, r in rows.items():
+        if r.get("etf") or sym.startswith("^"): continue
+        m = metrics.get(sym) or (fund.get(sym) or {}).get("raw")
+        if not m: continue
+        sc, why, fails = pick_score(r, m)
+        item = {"t": sym, "score": sc, "why": why, "fail": fails}
+        (picks if not fails else near).append(item)
+    picks.sort(key=lambda x: -x["score"])
+    near = sorted([x for x in near if len(x["fail"]) == 1], key=lambda x: -x["score"])
+    print("picks", [(x["t"], x["score"]) for x in picks[:8]], "near", [(x["t"], x["fail"]) for x in near[:5]])
+    return {"top": picks[:8], "near": near[:5]}
+
 def do_signals(stocks, q):
     """내 목록 + S&P 500 전 종목의 신호를 계산해서 signals.json 으로 (앱·웹앱의 '매수 신호 많은 종목' 화면용)"""
     sp = load(path("sp500.json"), {}) or {}
@@ -712,7 +761,9 @@ def do_signals(stocks, q):
         rows[sym] = {"n": st.get("ko") or names.get(sym, sym), "etf": bool(st.get("etf")), "my": sym in stocks, "sp": sym in names,
                      "sec": sectors.get(sym, ""), "ind": IND.get(sym, ""), "s": sig, "p": rnd(px)}
     bench = {b: rnd((q.get(b) or {}).get("price")) for b in BENCH}
-    save(path("signals.json"), {"at": int(NOW * 1000), "rows": rows, "bench": bench})
+    try: picks = do_picks(rows)
+    except Exception as e: print("picks fail", e); picks = {}
+    save(path("signals.json"), {"at": int(NOW * 1000), "rows": rows, "bench": bench, "picks": picks})
     weekly_snapshot(rows, bench)
     good = sorted(rows.items(), key=lambda kv: -sum(1 for x in kv[1]["s"] if x[2] == 2))[:5]
     print("signals", len(rows), [(k, sum(1 for x in v["s"] if x[2] == 2)) for k, v in good])

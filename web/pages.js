@@ -1331,26 +1331,27 @@ async function render(force) {
 
 
 // ═════════════ 매수 신호 많은 종목 ═════════════
-const SC = { scope: LS.get("scScope", 0), min: LS.get("scMin", 2), view: 0, week: null };
+const SC = { scope: LS.get("scScope", 0), min: LS.get("scExact", 0), view: 0, week: null };
 const SIG_COLOR = { 2: GOOD, 1: AMB, 0: "#3A3F52", "-1": "var(--red)" };
 async function renderScreener() {
   setHeader("🟢 매수 신호 많은 종목", true);
   const viewChips = chipsHtml([[0, "🟢 지금 신호"], [1, "📅 주별 기록 · 맞았나?"]], SC.view || 0, "scv") + `<div style="height:6px"></div>`;
   if (SC.view === 1) return renderSigHistory(viewChips);
   $("#app").innerHTML = viewChips + chipsHtml([[0, "⭐ 내 종목"], [1, "🇺🇸 S&P 500"], [2, "전체"]], SC.scope, "scs") + `<div style="height:6px"></div>` +
-    chipsHtml([[1, "🟢 1개 이상"], [2, "🟢 2개 이상"], [3, "🟢 3개 이상"], [4, "🟢 4개 이상"]], SC.min, "scm") + `<div id="scBody" style="margin-top:8px"><div class="spin">신호 불러오는 중…</div></div>`;
+    chipsHtml([[0, "전체"], [5, "🟢 5개"], [4, "🟢 4개"], [3, "🟢 3개"], [2, "🟢 2개"], [1, "🟢 1개"]], SC.min, "scm") + `<div id="scBody" style="margin-top:8px"><div class="spin">신호 불러오는 중…</div></div>`;
   bindChips($("#app"), "scv", v => { SC.view = v; renderScreener(); });
   bindChips($("#app"), "scs", v => { SC.scope = v; LS.set("scScope", v); renderScreener(); });
-  bindChips($("#app"), "scm", v => { SC.min = v; LS.set("scMin", v); renderScreener(); });
+  bindChips($("#app"), "scm", v => { SC.min = v; LS.set("scExact", v); renderScreener(); });
   const d = await data("signals.json", 600_000);
   if (!d?.rows) { $("#scBody").innerHTML = note("아직 계산된 신호가 없어요. GitHub이 20분마다 계산해요."); return; }
   const mine = allStocks();
   const list = Object.entries(d.rows).filter(([sym, r]) => SC.scope === 2 || (SC.scope === 0 ? mine.has(sym) : r.sp))
     .map(([sym, r]) => ({ sym, ...r, n: mine.get(sym)?.ko || r.n, g: r.s.filter(x => x[2] === 2).length, y: r.s.filter(x => x[2] === 1).length, total: r.s.length }))
-    .filter(r => r.g >= SC.min)
+    .filter(r => SC.min === 0 ? r.g >= 1 : r.g === SC.min)   // 누른 개수'만' 딱 보여줌
     .sort((a, b) => b.g - a.g || b.y - a.y || parseFloat(a.s.find(x => x[0] === "MDD")?.[1] || 0) - parseFloat(b.s.find(x => x[0] === "MDD")?.[1] || 0));
   let h = `<div class="card small" style="line-height:1.5">종목마다 앱의 매수 타이밍 신호 5가지(RSI 일봉·주봉, 고점 대비 낙폭, 200일선, 200주선)를 계산해서 <b class="g">초록(매수 구간)</b>이 많이 켜진 순서로 모았어요.<br><span class="sub">개별 종목은 이유가 있어서 빠지는 경우가 많아요(실적 악화 등). 신호가 많다고 바로 사기보다 뉴스·지표를 먼저 확인하세요. ${ago(d.at)} 계산 · 20분마다 갱신</span></div>`;
-  if (!list.length) h += note(`조건에 맞는 종목이 없어요. 위에서 '🟢 ${Math.max(1, SC.min - 1)}개 이상'으로 낮춰 보세요.`);
+  h = pickCardHtml(d.picks, mine) + h;
+  if (!list.length) h += note(`초록 ${SC.min}개인 종목이 지금은 없어요. 다른 개수를 눌러 보세요.`);
   let last = -1;
   for (const r of list.slice(0, 300)) {
     if (r.g !== last) { last = r.g; const cnt = list.filter(x => x.g === r.g).length;
@@ -1362,6 +1363,19 @@ async function renderScreener() {
   if (list.length > 300) h += note(`상위 300개만 보여요 (전체 ${list.length}개).`);
   h += note("초록 = 매수 구간 · 노랑 = 관심 · 회색 = 해당 없음 · 빨강 = 과열. 공포·탐욕 지수와 VIX는 시장 전체 지표라 종목별 개수에는 넣지 않았어요 (매수 타이밍 신호 화면에서 확인).");
   $("#scBody").innerHTML = h;
+}
+
+// 맨 위 추천: 초록이 많이 켜졌는데 회사는 튼튼한 종목 (예: 2022년 엔비디아 — 실적은 좋은데 주가만 크게 빠졌던 때)
+function pickCardHtml(p, mine) {
+  if (!p || !(p.top || p.near)) return "";
+  const nm = t => mine.get(t)?.ko || "", row = (x, fail) => `<div style="padding:9px 0;border-top:1px solid var(--line)" data-open="${esc(x.t)}" data-name="${esc(nm(x.t))}">
+    <div class="between"><span><b>${esc(x.t)}</b> <span class="sub">${esc(nm(x.t))}${indOf(x.t) ? " · " + esc(indOf(x.t)) : ""}</span></span>${fail ? `<span class="small" style="color:${AMB}">${esc(x.fail[0])}</span>` : ""}</div>
+    <div class="small" style="margin-top:3px;color:var(--sub)">${x.why.map(esc).join(" · ")}</div></div>`;
+  let h = `<div class="card" style="border:1.5px solid ${GOOD}"><div class="b" style="font-size:16px">⭐ 지금 눈여겨볼 종목</div>
+    <div class="sub" style="margin:3px 0 6px;line-height:1.5">초록 3개 이상 + 회사가 튼튼한 곳만 (시총 $100억↑, 매출 10%↑ 성장, 흑자, 매출총이익률 35%↑). 2022년 엔비디아처럼 '실적은 좋은데 주가만 크게 빠진' 경우를 찾는 기준이에요.</div>`;
+  h += (p.top || []).length ? p.top.slice(0, 5).map(x => row(x)).join("") : `<div class="small" style="padding:8px 0">지금은 조건을 다 채운 종목이 없어요.</div>`;
+  if ((p.near || []).length) h += `<div class="small b" style="margin-top:10px">아깝게 빠진 종목 (조건 1개 모자람)</div>` + p.near.slice(0, 3).map(x => row(x, true)).join("");
+  return h + `<div class="sub" style="margin-top:8px">추천이 아니라 조건에 맞는 종목을 골라 준 거예요. 실적 발표·뉴스를 꼭 같이 보세요.</div></div>`;
 }
 
 // 주별 기록: 그 주에 초록이 켜졌던 종목을 그때 가격으로 저장해 두고, 지금까지 수익률로 '맞았는지' 확인
