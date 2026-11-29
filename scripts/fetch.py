@@ -948,7 +948,7 @@ def do_signals(stocks, q):
     except Exception as e: print("picks fail", e); picks = {}
     try: pick_snapshot(picks, {**rows, "^GSPC": {"p": rnd((q.get("^GSPC") or {}).get("price"))}})
     except Exception as e: print("pick snapshot fail", e)
-    try: do_backtest([s for s, r in rows.items() if not r.get("etf") and not s.startswith("^")] + ["^GSPC"], (q.get("KRW=X") or {}).get("price") or 1400)
+    try: do_backtest(["^GSPC"] + [s for s, r in rows.items() if not r.get("etf") and not s.startswith("^")], (q.get("KRW=X") or {}).get("price") or 1400)
     except Exception as e: print("backtest fail", e)
     save(path("signals.json"), {"at": int(NOW * 1000), "rows": rows, "bench": bench, "picks": picks})
     weekly_snapshot(rows, bench)
