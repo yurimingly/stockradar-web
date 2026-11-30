@@ -1713,6 +1713,15 @@ function sparkSvg(vals, color = "var(--accent)") {
   const pts = vals.map((v, i) => `${(i / (vals.length - 1) * w).toFixed(1)},${(h - 4 - (v - mn) / r * (h - 8)).toFixed(1)}`).join(" ");
   return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:46px"><polyline points="${pts}" fill="none" stroke="${color}" stroke-width="2"/></svg>`;
 }
+function barSvg(pts) {   // [[라벨, 값]] 막대 그래프 (값 위에 숫자)
+  if (pts.length < 2) return "";
+  const vals = pts.map(p => p[1]), mx = Math.max(...vals), mn = Math.min(...vals) * 0.9, w = 320, h = 120, bw = w / pts.length;
+  return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:130px;margin-top:6px">${pts.map(([l, v], i) => {
+    const bh = Math.max(4, (v - mn) / (mx - mn || 1) * (h - 40)), x = i * bw + bw * 0.15, y = h - 18 - bh;
+    return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${(bw * 0.7).toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="var(--accent)" opacity="${0.45 + 0.55 * i / (pts.length - 1)}"/>
+      <text x="${(x + bw * 0.35).toFixed(1)}" y="${(y - 3).toFixed(1)}" font-size="9" fill="var(--text)" text-anchor="middle">${v.toFixed(0)}%</text>
+      <text x="${(x + bw * 0.35).toFixed(1)}" y="${h - 5}" font-size="8.5" fill="var(--sub)" text-anchor="middle">${l}</text>`; }).join("")}</svg>`;
+}
 const FLOW = { per: LS.get("flowPer", 20) };
 async function renderFlow(sym, kr) {
   const el = $("#dFlow"); if (!el) return;
@@ -1751,11 +1760,22 @@ async function renderFlow(sym, kr) {
     h += `<div class="sub" style="line-height:1.5">미국은 개인·외국인 구분 매매 자료가 공개되지 않아요. 대신 <b>기관이 얼마나 갖고 있는지</b>와 <b>회사 임원(내부자)이 사고파는지</b>를 봐요.</div>
       <div class="row" style="gap:8px;margin-top:8px">${[["기관 보유", p(f.inst)], ["내부자 보유", p(f.insider)], ["기관 수", f.instCnt ? f.instCnt.toLocaleString() + "곳" : "—"]].map(([l, v]) => `<div class="card" style="flex:1;margin:0;padding:10px;text-align:center;background:var(--card2)"><div class="sub">${l}</div><div class="b" style="font-size:17px;margin-top:2px">${v}</div></div>`).join("")}</div>`;
     const hist = (f.hist || []).filter(x => x.inst != null);
+    // 분기별 과거 추이 (SEC 13F 공시에서 계산)
+    const q13 = (f.i13 || []).filter(x => x.pct != null);
+    if (q13.length >= 2) {
+      const first = q13[0], last = q13[q13.length - 1];
+      h += `<div class="small b" style="margin-top:12px">기관 보유율 분기별 추이 (SEC 13F 공시)</div>
+        <div class="sub">${first.q.slice(0, 7)} ${first.pct}% → ${last.q.slice(0, 7)} <b>${last.pct}%</b> (${last.pct - first.pct >= 0 ? "+" : ""}${(last.pct - first.pct).toFixed(1)}%p) · 보유 기관 ${first.n.toLocaleString()} → ${last.n.toLocaleString()}곳</div>` +
+        barSvg(q13.map(x => [x.q.slice(2, 7).replace("-", "."), x.pct])) +
+        `<table class="mini" style="width:100%;font-size:12px;margin-top:4px"><tr><th style="text-align:left">분기</th><th>기관 보유율</th><th>보유 기관 수</th><th>전 분기 대비</th></tr>` +
+        q13.slice().reverse().map((x, i, a) => { const pv = a[i + 1]; const d = pv ? x.pct - pv.pct : null; return `<tr><td style="text-align:left">${x.q.slice(0, 7)}</td><td>${x.pct}%</td><td>${x.n.toLocaleString()}</td><td class="${cls(d)}">${d == null ? "—" : (d >= 0 ? "+" : "") + d.toFixed(1) + "%p"}</td></tr>`; }).join("") + `</table>
+        <div class="sub" style="margin-top:4px">13F는 운용자산 1억 달러 이상 기관이 분기마다 내는 보유 신고예요. 보유율은 지금 발행주식 수로 나눈 값이라 Yahoo 숫자와 조금 다를 수 있어요.</div>`;
+    }
     const hm = {}; for (const x of hist) hm[x.d.slice(0, 7)] = x;   // 달마다 마지막 기록
     const hms = Object.values(hm).sort((a, b) => b.d.localeCompare(a.d)).slice(0, 12);
     h += hist.length >= 2 ? `<div class="small b" style="margin-top:10px">기관 보유율 추이 (${hist[0].d}부터 매일 기록)</div>${sparkSvg(hist.map(x => x.inst))}` +
       (hms.length > 1 ? `<table class="mini" style="width:100%;font-size:12px;margin-top:4px"><tr><th style="text-align:left">달</th><th>기관 보유</th><th>내부자 보유</th></tr>${hms.map(x => `<tr><td style="text-align:left">${x.d.slice(2, 7).replace("-", ".")}</td><td>${x.inst?.toFixed(1) ?? "—"}%</td><td>${x.insider?.toFixed(2) ?? "—"}%</td></tr>`).join("")}</table>` : "")
-      : `<div class="sub" style="margin-top:8px">기관 보유율은 오늘부터 매일 기록해서, 쌓이면 추이 그래프로 보여줘요.</div>`;
+      : q13.length >= 2 ? "" : `<div class="sub" style="margin-top:8px">분기별 과거 기관 보유율(SEC 13F)을 모으는 중이에요. 몇 시간 안에 그래프로 보여요.</div>`;
     if (f.top?.length) h += `<div class="small b" style="margin-top:10px">상위 기관 · 지난 분기 대비</div>` + f.top.slice(0, 6).map(o => `<div class="between" style="padding:5px 0;border-top:1px solid var(--line)"><span class="small ell" style="max-width:60%">${esc(o.n || "")}</span><span class="small">${p(o.pct)} <b class="${cls(o.chg)}">${o.chg == null ? "" : (o.chg >= 0 ? "▲" : "▼") + Math.abs(o.chg * 100).toFixed(1) + "%"}</b></span></div>`).join("");
     const i6 = f.ins6m || {};
     if (i6.buyN != null || i6.sellN != null) {
