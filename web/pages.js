@@ -1406,13 +1406,22 @@ async function renderPickRecord(viewChips) {
     if (!years.includes(PR.year)) PR.year = years[Math.min(1, years.length - 1)];   // 기본: 작년
     h += chipsHtml(years.map(y => [y, `${y}년`]), PR.year, "pry");
     const wl = (await data(`btw/${PR.year}.json`, 3600_000)) || [];
-    // 달마다: 그 달 모든 주(금요일)에 뽑혔던 종목을 합침. 같은 종목은 그 달 처음 뽑힌 날 기준 (가격·수익률도 그날부터)
-    const byM = {};
-    for (const w of wl.slice().sort((a, b) => a.d.localeCompare(b.d))) {
-      const k = w.d.slice(0, 7), m = byM[k] || (byM[k] = { d: k, weeks: 0, top: [], seen: new Set(), sp: w.sp, spD: w.d });
-      m.weeks++;
-      for (const x of w.top) if (!m.seen.has(x.t)) { m.seen.add(x.t); m.top.push({ ...x, d: w.d, spx: w.sp }); }
+    // 달마다 '새로 뽑힌' 종목만: 이미 뽑혀서 신호가 이어지는 종목은 처음 뽑힌 달에만 보여주고, 이후 달에는 '계속 신호'로만 적음
+    // (3개월 넘게 안 뽑히다가 다시 뽑히면 새로 뽑힌 걸로 봄)
+    const prevYr = (await data(`btw/${PR.year - 1}.json`, 3600_000)) || [];
+    const last = {}, byM = {};
+    for (const w of [...prevYr, ...wl].sort((a, b) => a.d.localeCompare(b.d))) {
+      const inYear = w.d.startsWith(String(PR.year)), k = w.d.slice(0, 7);
+      const m = inYear ? (byM[k] || (byM[k] = { d: k, top: [], cont: new Set(), seen: new Set() })) : null;
+      for (const x of w.top) {
+        const isNew = !last[x.t] || (Date.parse(w.d) - Date.parse(last[x.t])) > 90 * 864e5;
+        last[x.t] = w.d;
+        if (!m) continue;
+        if (isNew && !m.seen.has(x.t)) { m.seen.add(x.t); m.top.push({ ...x, d: w.d, spx: w.sp }); }
+        else if (!m.seen.has(x.t)) m.cont.add(x.t);
+      }
     }
+    for (const m of Object.values(byM)) for (const t of m.seen) m.cont.delete(t);
     const avgK = (l, k) => { l = l.map(x => x[k]).filter(v => v != null); return l.length ? l.reduce((a, b) => a + b, 0) / l.length : null; };
     for (const m of Object.values(byM)) {
       m.top.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
@@ -1426,17 +1435,18 @@ async function renderPickRecord(viewChips) {
     h += `<div class="card"><div class="small">${PR.year}년에 매달 뽑힌 종목을 샀다면</div>
       <div class="between" style="margin-top:6px"><span class="small">1년 뒤 평균</span><span>${pc(y1)} <span class="sub">vs S&P ${sp1 == null ? "—" : pct(sp1)}</span></span></div>
       <div class="between" style="margin-top:4px"><span class="small">지금까지 평균</span><span>${pc(yn)}</span></div>
-      <div class="sub" style="margin-top:6px">${ms.length}달 중 ${withTop.length}달에 조건 맞는 종목이 있었어요${withTop.some(m => m.sp?.r1y != null) ? ` · S&P보다 좋았던 달 ${withTop.filter(m => m.avg_r1y != null && m.sp?.r1y != null && m.avg_r1y > m.sp.r1y).length}개` : ""}${ms.length > withTop.length ? ` · 나머지 달은 '살 만한 게 없다'` : ""}</div></div>`;
+      <div class="sub" style="margin-top:6px">${ms.length}달 중 ${withTop.length}달에 새로 뽑힌 종목이 있었어요 (모두 ${withTop.reduce((a, m) => a + m.top.length, 0)}종목)${withTop.some(m => m.sp?.r1y != null) ? ` · S&P보다 좋았던 달 ${withTop.filter(m => m.avg_r1y != null && m.sp?.r1y != null && m.avg_r1y > m.sp.r1y).length}개` : ""}${ms.length > withTop.length ? ` · 나머지 달은 새로 뽑힌 종목 없음` : ""}</div></div>`;
     h += chipsHtml([[0, "수익률 높은 순"], [1, "날짜순"]], PR.sort, "prs");
     const list = withTop.slice(); if (PR.sort === 0) list.sort((a, b) => (b.avg_rNow ?? -1e9) - (a.avg_rNow ?? -1e9)); else list.sort((a, b) => b.d.localeCompare(a.d));
     const HZ = [["r1m", "1개월"], ["r3m", "3개월"], ["r6m", "6개월"], ["r1y", "1년"], ["rNow", "지금"]];
     for (const m of list) {
       const rows = m.top.slice().sort((a, b) => (b.rNow ?? -1e9) - (a.rNow ?? -1e9));
-      h += `<div class="card fold" style="padding:10px 14px;margin-bottom:6px;cursor:pointer"><div class="between"><b>${m.d.slice(0, 7)} <span class="sub" style="font-weight:400">${rows.length}종목</span></b><span class="small">지금까지 ${pc(m.avg_rNow)} · 1년 뒤 ${pc(m.avg_r1y)} <span class="sub">(S&P ${m.sp?.r1y == null ? "—" : pct(m.sp.r1y)})</span></span></div>
+      h += `<div class="card fold" style="padding:10px 14px;margin-bottom:6px;cursor:pointer"><div class="between"><b>${m.d.slice(0, 7)} <span class="sub" style="font-weight:400">새로 ${rows.length}종목</span></b><span class="small">지금까지 ${pc(m.avg_rNow)} · 1년 뒤 ${pc(m.avg_r1y)} <span class="sub">(S&P ${m.sp?.r1y == null ? "—" : pct(m.sp.r1y)})</span></span></div>
         <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">${rows.map(x => `<span class="chip sm" style="color:var(--text)">${esc(x.t)} ${pc(x.rNow)}</span>`).join("")}</div>
+        ${m.cont.size ? `<div class="sub" style="margin-top:5px;font-size:11.5px">계속 신호: ${[...m.cont].join(", ")}</div>` : ""}
         <div class="small tg" style="margin-top:6px;color:var(--accent)" data-c="종목별 이유·기간별 수익률 ▾">종목별 이유·기간별 수익률 ▾</div>
         <div class="more hidden" style="margin-top:8px">
-          <div class="sub">그 달 매주 금요일마다 조건을 통과한 종목을 모두 모았어요. 수익률은 각 종목이 <b>처음 뽑힌 날</b>부터예요.</div>
+          <div class="sub">그 달 <b>새로</b> 뽑힌 종목이에요 (전에 뽑혀서 신호가 이어지는 종목은 처음 뽑힌 달에만 나와요). 수익률은 뽑힌 날부터예요.</div>
           <table class="mini" style="width:100%;font-size:12px;margin-top:6px"><tr><th style="text-align:left">종목</th>${HZ.map(([, l]) => `<th>${l}</th>`).join("")}</tr>
           ${rows.map(x => `<tr data-open="${esc(x.t)}"><td style="text-align:left"><b>${esc(x.t)}</b></td>${HZ.map(([k]) => `<td class="${cls(x[k])}">${x[k] == null ? "—" : pct(x[k], 0)}</td>`).join("")}</tr>`).join("")}
           <tr><td style="text-align:left" class="sub">S&P 500</td>${HZ.map(([k]) => `<td class="sub">${m.sp?.[k] == null ? "—" : pct(m.sp[k], 0)}</td>`).join("")}</tr></table>
