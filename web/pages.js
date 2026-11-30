@@ -1382,7 +1382,9 @@ function pickCardHtml(p, mine) {
 // ⭐ 추천 기록: ① 이 앱이 매주 실제로 골랐던 종목(그때 지표·이유 그대로) ② 같은 기준을 5년 전부터 매달 돌려 봤다면
 const PR = { sort: LS.get("prSort", 0), year: LS.get("prYear", 0) };
 async function renderPickRecord(viewChips) {
-  $("#app").innerHTML = viewChips + `<div id="prBody"><div class="spin">불러오는 중…</div></div>`;
+  // 다시 그릴 때 화면이 맨 위로 튀지 않게: 이미 그려져 있으면 내용은 그대로 두고 다 받은 뒤 바꾸고 스크롤 위치 되돌림
+  const sy = window.scrollY, had = !!$("#prBody");
+  if (!had) $("#app").innerHTML = viewChips + `<div id="prBody"><div class="spin">불러오는 중…</div></div>`;
   bindChips($("#app"), "scv", v => { SC.view = v; renderScreener(); });
   const [sig, idx, bt] = await Promise.all([data("signals.json", 600_000), data("history/picks/index.json", 600_000), data("backtest.json", 3600_000)]);
   const mine = allStocks(), now = sym => sig?.rows?.[sym]?.p, spNow = sig?.bench?.["^GSPC"];
@@ -1436,6 +1438,14 @@ async function renderPickRecord(viewChips) {
       <div class="between" style="margin-top:6px"><span class="small">1년 뒤 평균</span><span>${pc(y1)} <span class="sub">vs S&P ${sp1 == null ? "—" : pct(sp1)}</span></span></div>
       <div class="between" style="margin-top:4px"><span class="small">지금까지 평균</span><span>${pc(yn)}</span></div>
       <div class="sub" style="margin-top:6px">${ms.length}달 중 ${withTop.length}달에 새로 뽑힌 종목이 있었어요 (모두 ${withTop.reduce((a, m) => a + m.top.length, 0)}종목)${withTop.some(m => m.sp?.r1y != null) ? ` · S&P보다 좋았던 달 ${withTop.filter(m => m.avg_r1y != null && m.sp?.r1y != null && m.avg_r1y > m.sp.r1y).length}개` : ""}${ms.length > withTop.length ? ` · 나머지 달은 새로 뽑힌 종목 없음` : ""}</div></div>`;
+    // 🔁 자주 뽑힌 종목: 그해 몇 달 동안 신호가 켜져 있었는지 (새로 뽑힘 + 계속 신호)
+    const freq = {}, firstPick = {};
+    for (const w of wl) for (const x of w.top) (freq[x.t] || (freq[x.t] = new Set())).add(w.d.slice(0, 7));
+    for (const w of [...prevYr, ...wl].sort((a, b) => a.d.localeCompare(b.d))) for (const x of w.top) if (!firstPick[x.t] && freq[x.t]) firstPick[x.t] = x;
+    for (const m of withTop) for (const x of m.top) if (!firstPick[x.t] || firstPick[x.t].d > x.d) firstPick[x.t] = x;
+    const top10 = Object.entries(freq).sort((a, b) => b[1].size - a[1].size || a[0].localeCompare(b[0])).slice(0, 10);
+    if (top10.length) h += `<div class="card"><div class="b">🔁 ${PR.year}년에 자주 뽑힌 종목</div><div class="sub" style="margin:2px 0 4px">몇 달 동안 신호가 켜져 있었는지 · 처음 뽑힌 날부터 지금까지 수익률</div>` +
+      top10.map(([t, set]) => `<div class="between" style="padding:6px 0;border-top:1px solid var(--line)" data-open="${esc(t)}" data-name="${esc(mine.get(t)?.ko || "")}"><span><b>${esc(t)}</b> <span class="sub">${esc(mine.get(t)?.ko || "")}${indOf(t) ? " · " + esc(indOf(t)) : ""}</span></span><span class="small"><b>${set.size}달</b> ${pc(firstPick[t]?.rNow)}</span></div>`).join("") + `</div>`;
     h += chipsHtml([[0, "수익률 높은 순"], [1, "날짜순"]], PR.sort, "prs");
     const list = withTop.slice(); if (PR.sort === 0) list.sort((a, b) => (b.avg_rNow ?? -1e9) - (a.avg_rNow ?? -1e9)); else list.sort((a, b) => b.d.localeCompare(a.d));
     const HZ = [["r1m", "1개월"], ["r3m", "3개월"], ["r6m", "6개월"], ["r1y", "1년"], ["rNow", "지금"]];
@@ -1460,7 +1470,9 @@ async function renderPickRecord(viewChips) {
     if (s0.weeks) h += note(`전체(${bi.first.slice(0, 4)}~) 평균: 뽑힌 종목 1년 수익률 ${pct(s0.avg1y)} vs S&P ${pct(s0.sp1y)} · S&P보다 좋았던 주 ${s0.beat}/${s0.weeks}`);
     h += note("주의: ① 지금 S&P 500에 들어 있는 종목으로만 돌려서 그사이 망하거나 빠진 회사는 빠져 있어요(실제보다 좋게 나올 수 있음). ② 과거 실적은 연간 자료만 써요(발표 시차 75일 반영). ③ 선행 PER처럼 과거 값을 구할 수 없는 지표는 뺐어요.");
   }
+  if (had) { $("#app").innerHTML = viewChips + `<div id="prBody"></div>`; bindChips($("#app"), "scv", v => { SC.view = v; renderScreener(); }); }
   $("#prBody").innerHTML = h;
+  if (had) window.scrollTo(0, sy);
   bindChips($("#prBody"), "prs", v => { PR.sort = v; LS.set("prSort", v); renderPickRecord(viewChips); });
   bindChips($("#prBody"), "pry", v => { PR.year = v; LS.set("prYear", v); renderPickRecord(viewChips); });
   bindFolds($("#prBody"));
