@@ -948,12 +948,20 @@ def numk(v):
     try: return float(t)
     except Exception: return None
 
-def flow_kr(sym):
+def flow_kr(sym, old_rows=None):
+    """하루 단위 순매수. 처음엔 여러 페이지(약 1년)를 받고, 그 뒤엔 최근 것만 받아 저장된 기록에 이어 붙임"""
     code = sym.split(".")[0]
-    r = S.get(f"https://m.stock.naver.com/api/stock/{code}/trend", params={"pageSize": 60}, timeout=15)
-    if r.status_code != 200: print("flow kr", sym, r.status_code); return None
-    j = r.json()
-    items = j if isinstance(j, list) else (j.get("trends") or j.get("items") or j.get("result") or [])
+    items = []
+    pages = 1 if old_rows and len(old_rows) > 200 else 6
+    for pg in range(1, pages + 1):
+        r = S.get(f"https://m.stock.naver.com/api/stock/{code}/trend", params={"pageSize": 60, "page": pg}, timeout=15)
+        if r.status_code != 200: print("flow kr", sym, pg, r.status_code); break
+        j = r.json()
+        got = j if isinstance(j, list) else (j.get("trends") or j.get("items") or j.get("result") or [])
+        if not got: break
+        before = len({str(x.get("bizdate")) for x in items})
+        items += got
+        if len({str(x.get("bizdate")) for x in items}) == before: break   # 페이지 기능이 없으면 같은 게 와서 멈춤
     if items and not getattr(flow_kr, "_logged", False): print("flow kr keys", list(items[0].keys())); flow_kr._logged = True
     rows = []
     for it in items:
@@ -961,9 +969,11 @@ def flow_kr(sym):
         if len(d) == 8 and d.isdigit(): d = f"{d[:4]}-{d[4:6]}-{d[6:]}"
         rows.append({"d": d, "ind": numk(it.get("individualPureBuyQuant")), "frn": numk(it.get("foreignerPureBuyQuant")),
                      "org": numk(it.get("organPureBuyQuant")), "close": numk(it.get("closePrice")), "frnRatio": numk(it.get("foreignerHoldRatio"))})
-    rows = [x for x in rows if x["d"]]
-    rows.sort(key=lambda x: x["d"], reverse=True)
-    return {"rows": rows[:60]}
+    byd = {x["d"]: x for x in (old_rows or [])}
+    for x in rows:
+        if x["d"]: byd[x["d"]] = x
+    rows = sorted(byd.values(), key=lambda x: x["d"], reverse=True)
+    return {"rows": rows[:800]}   # 약 3년치까지 쌓아 둠
 
 def flow_us(sym):
     r = get(f"https://query2.finance.yahoo.com/v10/finance/quoteSummary/{urllib.parse.quote(sym)}?modules=majorHoldersBreakdown,institutionOwnership,netSharePurchaseActivity,insiderTransactions" + cq())
@@ -985,12 +995,12 @@ def flow_us(sym):
 
 def do_flows(stocks):
     os.makedirs(FLOW_DIR, exist_ok=True)
-    todo = [s for s, st in stocks.items() if not st.get("etf") and not s.startswith("^") and stale("fl:" + s, 12 * 3600)][:120]
+    todo = [s for s, st in stocks.items() if not st.get("etf") and not s.startswith("^") and stale(("fl2:" if is_kr(s) else "fl:") + s, 12 * 3600)][:120]
     def one(sym):
         try:
             fp = os.path.join(FLOW_DIR, fname(sym) + ".json")
             old = load(fp, {}) or {}
-            f = flow_kr(sym) if is_kr(sym) else flow_us(sym)
+            f = flow_kr(sym, old.get("rows")) if is_kr(sym) else flow_us(sym)
             if not f: return
             hist = old.get("hist") or []
             today = time.strftime("%Y-%m-%d", time.gmtime(NOW + 9 * 3600))
@@ -1004,9 +1014,11 @@ def do_flows(stocks):
             if len(snap) > 1:
                 hist = [h for h in hist if h["d"] != today] + [snap]
             save(fp, {"at": int(NOW * 1000), "kr": is_kr(sym), **f, "hist": hist[-500:]})   # 매일 비율을 쌓아 '과거 비율' 추이
-            mark("fl:" + sym)
+            mark(("fl2:" if is_kr(sym) else "fl:") + sym)
         except Exception as e: print("flow fail", sym, e)
     with ThreadPoolExecutor(6) as ex: list(ex.map(one, todo))
+    kr1 = next((s for s in todo if is_kr(s)), None)
+    if kr1: print("flows kr rows", kr1, len((load(os.path.join(FLOW_DIR, fname(kr1) + ".json"), {}) or {}).get("rows", [])))
     print("flows", len(todo))
 
 def do_signals(stocks, q):
