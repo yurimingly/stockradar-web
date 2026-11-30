@@ -976,11 +976,12 @@ def flow_kr(sym, old_rows=None):
     return {"rows": rows[:800]}   # 약 3년치까지 쌓아 둠
 
 def flow_us(sym):
-    r = get(f"https://query2.finance.yahoo.com/v10/finance/quoteSummary/{urllib.parse.quote(sym)}?modules=majorHoldersBreakdown,institutionOwnership,netSharePurchaseActivity,insiderTransactions" + cq())
+    r = get(f"https://query2.finance.yahoo.com/v10/finance/quoteSummary/{urllib.parse.quote(sym)}?modules=majorHoldersBreakdown,institutionOwnership,netSharePurchaseActivity,insiderTransactions,defaultKeyStatistics" + cq())
     if not r or r.status_code != 200: return None
     try: res = r.json()["quoteSummary"]["result"][0]
     except Exception: return None
     mh, io, ns, it = (res.get(k) or {} for k in ("majorHoldersBreakdown", "institutionOwnership", "netSharePurchaseActivity", "insiderTransactions"))
+    so = raw(res.get("defaultKeyStatistics") or {}, "sharesOutstanding")
     top = []
     for o in (io.get("ownershipList") or [])[:10]:
         top.append({"n": o.get("organization"), "pct": raw(o, "pctHeld"), "chg": raw(o, "pctChange"), "d": (o.get("reportDate") or {}).get("fmt")})
@@ -988,14 +989,14 @@ def flow_us(sym):
     for o in (it.get("transactions") or [])[:12]:
         tx.append({"n": o.get("filerName"), "rel": o.get("filerRelation"), "txt": o.get("transactionText") or "", "d": (o.get("startDate") or {}).get("fmt"),
                    "sh": raw(o, "shares"), "v": raw(o, "value")})
-    return {"inst": raw(mh, "institutionsPercentHeld"), "insider": raw(mh, "insidersPercentHeld"), "instCnt": raw(mh, "institutionsCount"),
+    return {"so": so, "inst": raw(mh, "institutionsPercentHeld"), "insider": raw(mh, "insidersPercentHeld"), "instCnt": raw(mh, "institutionsCount"),
             "floatInst": raw(mh, "institutionsFloatPercentHeld"), "top": top, "tx": tx,
             "ins6m": {"buy": raw(ns, "buyInfoShares"), "buyN": raw(ns, "buyInfoCount"), "sell": raw(ns, "sellInfoShares"), "sellN": raw(ns, "sellInfoCount"),
                       "net": raw(ns, "netInfoShares"), "pctHeld": raw(ns, "totalInsiderShares") and raw(ns, "netPercentInsiderShares")}}
 
 def do_flows(stocks):
     os.makedirs(FLOW_DIR, exist_ok=True)
-    todo = [s for s, st in stocks.items() if not st.get("etf") and not s.startswith("^") and stale(("fl5:" if is_kr(s) else "fl:") + s, 12 * 3600)][:120]
+    todo = [s for s, st in stocks.items() if not st.get("etf") and not s.startswith("^") and stale(("fl6:" if is_kr(s) else "flu2:") + s, 12 * 3600)][:120]
     def one(sym):
         try:
             fp = os.path.join(FLOW_DIR, fname(sym) + ".json")
@@ -1013,13 +1014,127 @@ def do_flows(stocks):
                 if f.get("insider") is not None: snap["insider"] = round(f["insider"] * 100, 2)
             if len(snap) > 1:
                 hist = [h for h in hist if h["d"] != today] + [snap]
-            save(fp, {"at": int(NOW * 1000), "kr": is_kr(sym), **f, "hist": hist[-500:]})   # 매일 비율을 쌓아 '과거 비율' 추이
-            mark(("fl5:" if is_kr(sym) else "fl:") + sym)
+            save(fp, {"at": int(NOW * 1000), "kr": is_kr(sym), **f, "hist": hist[-500:], **({"i13": old["i13"]} if old.get("i13") else {})})   # 매일 비율을 쌓아 '과거 비율' 추이
+            mark(("fl6:" if is_kr(sym) else "flu2:") + sym)
         except Exception as e: print("flow fail", sym, e)
     with ThreadPoolExecutor(6) as ex: list(ex.map(one, todo))
     kr1 = next((s for s in todo if is_kr(s)), None)
     if kr1: print("flows kr rows", kr1, len((load(os.path.join(FLOW_DIR, fname(kr1) + ".json"), {}) or {}).get("rows", [])))
     print("flows", len(todo))
+
+# ───────── 미국 기관 보유율 '과거' 추이: SEC 13F 공시 묶음(분기마다)에서 직접 계산 ─────────
+# 13F = 운용자산 1억 달러 이상 기관이 분기마다 내는 보유 종목 신고. SEC가 분기 묶음 파일(zip)로 공개함.
+# 종목별로 '기관이 가진 주식 수 합계'와 '보유 기관 수'를 분기마다 구해서, 주식 수(발행주식)로 나눠 기관 보유율 추이를 만듦.
+I13_DIR = path("inst13f")
+def i13_list():
+    st = load(os.path.join(I13_DIR, "list.json"), {}) or {}
+    if st.get("at") and NOW - st["at"] < 7 * 86400: return st["zips"]
+    r = requests.get("https://www.sec.gov/data-research/sec-markets-data/form-13f-data-sets", headers=SEC_UA, timeout=30)
+    if r.status_code != 200:
+        r = requests.get("https://www.sec.gov/dera/data/form-13f-data-sets", headers=SEC_UA, timeout=30)
+    zips = sorted(set(re.findall(r'href="([^"]+form13f\.zip)"', r.text)))
+    zips = [z if z.startswith("http") else "https://www.sec.gov" + z for z in zips]
+    print("13f list", r.status_code, len(zips), zips[-2:])
+    save(os.path.join(I13_DIR, "list.json"), {"at": NOW, "zips": zips})
+    return zips
+
+def i13_process(url):
+    """zip 하나 → {기준분기: {CUSIP: [주식수, 기관수, 금액]}} (정정 신고 제외, 옵션 제외)"""
+    import zipfile, csv, io, tempfile
+    tmp = tempfile.NamedTemporaryFile(suffix=".zip", delete=False)
+    with requests.get(url, headers=SEC_UA, stream=True, timeout=300) as r:
+        if r.status_code != 200: print("13f dl", r.status_code, url); return None
+        for ch in r.iter_content(1 << 20): tmp.write(ch)
+    tmp.close()
+    z = zipfile.ZipFile(tmp.name)
+    names = {n.split("/")[-1].upper(): n for n in z.namelist()}
+    csv.field_size_limit(10 ** 7)
+    period = {}
+    with z.open(names["SUBMISSION.TSV"]) as f:
+        for row in csv.DictReader(io.TextIOWrapper(f, "utf-8", errors="ignore"), delimiter="\t"):
+            if row.get("SUBMISSIONTYPE") == "13F-HR": period[row["ACCESSION_NUMBER"]] = row.get("PERIODOFREPORT", "")
+    agg = {}
+    with z.open(names["INFOTABLE.TSV"]) as f:
+        for row in csv.DictReader(io.TextIOWrapper(f, "utf-8", errors="ignore"), delimiter="\t"):
+            p = period.get(row.get("ACCESSION_NUMBER"))
+            if not p or row.get("PUTCALL") or row.get("SSHPRNAMTTYPE") != "SH": continue
+            try: sh = float(row.get("SSHPRNAMT") or 0); val = float(row.get("VALUE") or 0)
+            except ValueError: continue
+            d = agg.setdefault(p, {}).setdefault(row["CUSIP"].upper(), [0.0, set(), 0.0])
+            d[0] += sh; d[1].add(row["ACCESSION_NUMBER"]); d[2] += val
+    os.unlink(tmp.name)
+    out = {}
+    for p, cs in agg.items():
+        try: pd = time.strftime("%Y-%m-%d", time.strptime(p, "%d-%b-%Y"))
+        except ValueError: pd = p
+        out[pd] = {c: [round(v[0]), len(v[1]), round(v[2])] for c, v in cs.items() if len(v[1]) >= 5}
+    return out
+
+def i13_map(state, quarter_data, need):
+    """CUSIP → 티커: 금액이 큰 CUSIP부터 OpenFIGI(무료)로 확인. 우리 종목을 다 찾으면 멈춤. 한 번에 최대 60번 요청"""
+    cmap = state.setdefault("cmap", {}); tried = set(state.setdefault("tried", []))
+    found = set(cmap.values())
+    cands = sorted(((c, v[2]) for c, v in quarter_data.items() if c not in cmap and c not in tried), key=lambda x: -x[1])
+    reqs = 0
+    for i in range(0, len(cands), 10):
+        if reqs >= 60 or not (need - found): break
+        batch = [c for c, _ in cands[i:i + 10]]
+        try:
+            r = requests.post("https://api.openfigi.com/v3/mapping", json=[{"idType": "ID_CUSIP", "idValue": c} for c in batch], timeout=30)
+            reqs += 1
+            if r.status_code == 429: time.sleep(30); continue
+            for c, res in zip(batch, r.json()):
+                tried.add(c)
+                tk = next((d.get("ticker") for d in res.get("data") or [] if d.get("exchCode") == "US"), None)
+                if tk:
+                    tk = tk.replace("/", "-").replace(" ", "-")
+                    if tk in need and tk not in found: cmap[c] = tk; found.add(tk)
+            time.sleep(2.5)   # 무료 한도: 분당 25번
+        except Exception as e: print("figi fail", e); break
+    state["tried"] = sorted(tried)
+    print("13f map", len(cmap), "of", len(need), "reqs", reqs)
+
+def do_inst13f(us_syms):
+    os.makedirs(I13_DIR, exist_ok=True)
+    if not SEC_EMAIL: return
+    zips = i13_list()[-9:]   # 최근 약 2년
+    st_p = os.path.join(I13_DIR, "state.json")
+    state = load(st_p, {}) or {}
+    done = set(state.get("done", []))
+    todo = [z for z in zips if z not in done]
+    if todo:   # 한 번 돌 때 zip 하나씩 (용량이 커서)
+        z = todo[-1]
+        t0 = time.time(); res = i13_process(z)
+        if res:
+            for p, cs in res.items():
+                save(os.path.join(I13_DIR, p + ".json"), cs)
+            done.add(z); state["done"] = sorted(done)
+            print("13f done", z, list(res), round(time.time() - t0))
+    periods = sorted(f[:-5] for f in os.listdir(I13_DIR) if re.match(r"\d{4}-\d{2}-\d{2}\.json$", f))
+    if not periods: save(st_p, state); return
+    latest = load(os.path.join(I13_DIR, periods[-1] + ".json"), {}) or {}
+    need = set(us_syms)
+    i13_map(state, latest, need)
+    save(st_p, state)
+    # 종목별 분기 시리즈 → flow 파일에 붙임
+    c_of = {}
+    for c, t in state["cmap"].items(): c_of.setdefault(t, []).append(c)
+    qd = {p: load(os.path.join(I13_DIR, p + ".json"), {}) or {} for p in periods}
+    for sym in need:
+        cs = c_of.get(sym)
+        if not cs: continue
+        fp = os.path.join(FLOW_DIR, fname(sym) + ".json")
+        f = load(fp, None)
+        if not f: continue
+        so = f.get("so")
+        ser = []
+        for p in periods:
+            vals = [qd[p][c] for c in cs if c in qd[p]]
+            if not vals: continue
+            sh = sum(v[0] for v in vals); n = max(v[1] for v in vals)
+            ser.append({"q": p, "sh": sh, "n": n, "pct": round(sh / so * 100, 1) if so else None})
+        f["i13"] = ser
+        save(fp, f)
 
 def do_signals(stocks, q):
     """내 목록 + S&P 500 전 종목의 신호를 계산해서 signals.json 으로 (앱·웹앱의 '매수 신호 많은 종목' 화면용)"""
@@ -1741,6 +1856,8 @@ def main():
     except Exception as e: print("ind fail", e)
     try: do_flows(stocks)
     except Exception as e: print("flows fail", e)
+    try: do_inst13f([s for s, st in stocks.items() if not st.get("etf") and not is_kr(s) and not s.startswith("^")])
+    except Exception as e: print("13f fail", e)
     try: do_signals(stocks, q)
     except Exception as e: print('signals fail', e)
     try: do_econ()
