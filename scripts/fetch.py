@@ -1405,6 +1405,52 @@ def nq_day(date, cache):
     return out
     return out
 
+# ───────── 미국 기준금리(FOMC) 발표일: 연준 공식 일정 + 지금 금리 + 지난 결정 ─────────
+MONTHS_EN = {m: i for i, m in enumerate(["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"], 1)}
+def do_fomc():
+    out_p = path("fomc.json")
+    old = load(out_p, {}) or {}
+    if old.get("at") and NOW - old["at"] / 1000 < 12 * 3600 and old.get("v") == 1: return old
+    from zoneinfo import ZoneInfo
+    import datetime as dt
+    meets = []
+    try:
+        r = get("https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm")
+        html = r.text if r and r.status_code == 200 else ""
+        for ym in re.finditer(r"(\d{4}) FOMC Meetings</a>", html):
+            year = int(ym.group(1)); seg = html[ym.end(): html.find("FOMC Meetings</a>", ym.end()) if "FOMC Meetings</a>" in html[ym.end():] else len(html)]
+            for mm in re.finditer(r'fomc-meeting__month[^>]*>\s*<strong>([^<]+)</strong>.*?fomc-meeting__date[^>]*>([^<]+)<', seg, re.S):
+                mon_txt, days_txt = mm.group(1).strip(), mm.group(2).strip()
+                sep = "*" in days_txt
+                mon_last = mon_txt.split("/")[-1].strip(); day_last = re.findall(r"\d+", days_txt)
+                if mon_last not in MONTHS_EN or not day_last: continue
+                d = dt.datetime(year, MONTHS_EN[mon_last], int(day_last[-1]), 14, 0, tzinfo=ZoneInfo("America/New_York"))   # 결정 발표: 마지막 날 오후 2시(미국 동부)
+                meets.append({"d": d.strftime("%Y-%m-%d"), "ms": int(d.timestamp() * 1000), "sep": sep, "days": f"{mon_txt} {days_txt.replace('*', '')}"})
+    except Exception as e: print("fomc cal fail", e)
+    meets = sorted({m["d"]: m for m in meets}.values(), key=lambda m: m["ms"])
+    rate, hist = old.get("rate"), old.get("hist", [])
+    if FRED_KEY:
+        try:
+            obs = lambda sid: [(o["date"], float(o["value"])) for o in fred("series/observations", series_id=sid, observation_start=time.strftime("%Y-%m-%d", time.gmtime(NOW - 6 * 365 * 86400))).get("observations", []) if o["value"] not in (".", "")]
+            up_, lo_ = obs("DFEDTARU"), dict(obs("DFEDTARL"))
+            if up_:
+                rate = {"hi": up_[-1][1], "lo": lo_.get(up_[-1][0]), "asof": up_[-1][0]}
+                hist, prev = [], None
+                for d, v in up_:
+                    if prev is not None and v != prev: hist.append({"d": d, "hi": v, "lo": lo_.get(d), "chg": round(v - prev, 2)})
+                    prev = v
+        except Exception as e: print("fomc fred fail", e)
+    sp = day_moves("^GSPC")
+    for m in meets:
+        if m["ms"] < NOW * 1000:
+            m["spx"] = sp.get(m["d"])
+            ch = next((h for h in hist if h["d"] >= m["d"] and (dt.date.fromisoformat(h["d"]) - dt.date.fromisoformat(m["d"])).days <= 2), None)
+            m["chg"] = ch["chg"] if ch else 0.0
+    res = {"at": int(NOW * 1000), "v": 1, "meetings": meets, "rate": rate, "hist": hist[-12:]}
+    save(out_p, res)
+    print("fomc", len(meets), "rate", rate, "next", next((m["d"] for m in meets if m["ms"] > NOW * 1000), None))
+    return res
+
 def do_econ():
     old = load(path("econ.json"), {}) or {}
     full = stale("econ", 3 * 3600) or not old.get("ind") or old.get("v") != 5   # 일정은 매번(20분), FRED 기록은 3시간마다
@@ -1416,6 +1462,15 @@ def do_econ():
             except Exception: continue
             up.append({"t": e.get("title"), "ko": FF_KO.get(e.get("title"), e.get("title")), "at": ms, "imp": e.get("impact"),
                        "fc": e.get("forecast") or "", "pv": e.get("previous") or "", "act": e.get("actual") or "", "nq": FF_NQ.get(e.get("title"), "")})
+    # 기준금리 결정(FOMC)은 2주 안이면 Forex Factory에 없어도 일정에 넣음 → 알림도 감
+    try:
+        fo = do_fomc()
+        for m in fo.get("meetings", []):
+            if NOW * 1000 - 3 * 86400_000 < m["ms"] < NOW * 1000 + 14 * 86400_000 and not any(e["t"] == "Federal Funds Rate" and abs(e["at"] - m["ms"]) < 86400_000 for e in up):
+                r0 = fo.get("rate") or {}
+                up.append({"t": "Federal Funds Rate", "ko": FF_KO["Federal Funds Rate"], "at": m["ms"], "imp": "High", "fc": "",
+                           "pv": f"{r0.get('hi', 0):.2f}%" if r0.get("hi") else "", "act": "", "nq": FF_NQ["Federal Funds Rate"]})
+    except Exception as e: print("fomc fail", e)
     up.sort(key=lambda x: x["at"])
     # 이미 발표된 건 Nasdaq 경제 캘린더에서 실제치 붙이기
     days = {}
