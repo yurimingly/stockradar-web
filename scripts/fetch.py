@@ -976,7 +976,7 @@ def flow_kr(sym, old_rows=None):
             try:
                 h = S.get(f"https://finance.naver.com/item/frgn.naver?code={code}&page={pg}", headers={"Referer": "https://finance.naver.com/"}, timeout=15)
                 h.encoding = "euc-kr"
-                trs = re.findall(r"<tr[^>]*onmouseover[^>]*>(.*?)</tr>", h.text, re.S)
+                trs = re.findall(r"<tr[^>]*onmouseover[^>]*>(.*?)</tr>", h.text, re.S | re.I)
                 if not trs: break
                 for tr in trs:
                     tds = [re.sub(r"<[^>]+>|&nbsp;|\s", "", x) for x in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S)]
@@ -984,6 +984,7 @@ def flow_kr(sym, old_rows=None):
                     d = tds[0].replace(".", "-"); org, frn, close, ratio = numk(tds[5]), numk(tds[6]), numk(tds[1]), numk(tds[8])
                     if d not in byd and org is not None and frn is not None:
                         byd[d] = {"d": d, "org": org, "frn": frn, "ind": -(org + frn), "est": True, "close": close, "frnRatio": ratio}
+                if pg == 1 and not getattr(flow_kr, "_frgn_logged", False): print("frgn", sym, len(trs), "rows ok", sum(1 for x in byd.values() if x.get("est"))); flow_kr._frgn_logged = True
             except Exception as e: print("frgn fail", sym, pg, e); break
     for x in rows:
         if x["d"]: byd[x["d"]] = x
@@ -1010,7 +1011,7 @@ def flow_us(sym):
 
 def do_flows(stocks):
     os.makedirs(FLOW_DIR, exist_ok=True)
-    todo = [s for s, st in stocks.items() if not st.get("etf") and not s.startswith("^") and stale(("fl3:" if is_kr(s) else "fl:") + s, 12 * 3600)][:120]
+    todo = [s for s, st in stocks.items() if not st.get("etf") and not s.startswith("^") and stale(("fl4:" if is_kr(s) else "fl:") + s, 12 * 3600)][:120]
     def one(sym):
         try:
             fp = os.path.join(FLOW_DIR, fname(sym) + ".json")
@@ -1029,7 +1030,7 @@ def do_flows(stocks):
             if len(snap) > 1:
                 hist = [h for h in hist if h["d"] != today] + [snap]
             save(fp, {"at": int(NOW * 1000), "kr": is_kr(sym), **f, "hist": hist[-500:]})   # 매일 비율을 쌓아 '과거 비율' 추이
-            mark(("fl3:" if is_kr(sym) else "fl:") + sym)
+            mark(("fl4:" if is_kr(sym) else "fl:") + sym)
         except Exception as e: print("flow fail", sym, e)
     with ThreadPoolExecutor(6) as ex: list(ex.map(one, todo))
     kr1 = next((s for s in todo if is_kr(s)), None)
