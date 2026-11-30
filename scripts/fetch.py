@@ -952,8 +952,7 @@ def flow_kr(sym, old_rows=None):
     """하루 단위 순매수. 처음엔 여러 페이지(약 1년)를 받고, 그 뒤엔 최근 것만 받아 저장된 기록에 이어 붙임"""
     code = sym.split(".")[0]
     items = []
-    pages = 1 if old_rows and len(old_rows) > 200 else 6
-    for pg in range(1, pages + 1):
+    for pg in range(1, 2):
         r = S.get(f"https://m.stock.naver.com/api/stock/{code}/trend", params={"pageSize": 60, "page": pg}, timeout=15)
         if r.status_code != 200: print("flow kr", sym, pg, r.status_code); break
         j = r.json()
@@ -970,26 +969,7 @@ def flow_kr(sym, old_rows=None):
         rows.append({"d": d, "ind": numk(it.get("individualPureBuyQuant")), "frn": numk(it.get("foreignerPureBuyQuant")),
                      "org": numk(it.get("organPureBuyQuant")), "close": numk(it.get("closePrice")), "frnRatio": numk(it.get("foreignerHoldRatio"))})
     byd = {x["d"]: x for x in (old_rows or [])}
-    # 모바일 API는 최근 60거래일만 줘서, 처음엔 옛 '외국인·기관 매매' 페이지(20일씩)로 약 1년을 채움 (개인 = -(외국인+기관) 추정)
-    if not old_rows or len(old_rows) <= 70:
-        for pg in range(1, 14):
-            try:
-                h = S.get(f"https://finance.naver.com/item/frgn.naver?code={code}&page={pg}", headers={"Referer": "https://finance.naver.com/"}, timeout=15)
-                h.encoding = "euc-kr"
-                trs = re.findall(r"<tr[^>]*onmouseover[^>]*>(.*?)</tr>", h.text, re.S | re.I)
-                if not trs:
-                    if pg == 1 and not getattr(flow_kr, "_frgn_dbg", False):
-                        flow_kr._frgn_dbg = True; i0 = h.text.find("type2")
-                        print("frgn none", sym, h.status_code, len(h.text), re.sub(r"\s+", " ", h.text[i0:i0 + 900]))
-                    break
-                for tr in trs:
-                    tds = [re.sub(r"<[^>]+>|&nbsp;|\s", "", x) for x in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S)]
-                    if len(tds) < 9 or not re.match(r"\d{4}\.\d{2}\.\d{2}", tds[0]): continue
-                    d = tds[0].replace(".", "-"); org, frn, close, ratio = numk(tds[5]), numk(tds[6]), numk(tds[1]), numk(tds[8])
-                    if d not in byd and org is not None and frn is not None:
-                        byd[d] = {"d": d, "org": org, "frn": frn, "ind": -(org + frn), "est": True, "close": close, "frnRatio": ratio}
-                if pg == 1 and not getattr(flow_kr, "_frgn_logged", False): print("frgn", sym, len(trs), "rows ok", sum(1 for x in byd.values() if x.get("est"))); flow_kr._frgn_logged = True
-            except Exception as e: print("frgn fail", sym, pg, e); break
+    # 네이버는 최근 60거래일만 줘서, 받은 날들을 계속 이어 붙여 기록을 늘려 감 (최대 약 3년)
     for x in rows:
         if x["d"]: byd[x["d"]] = x
     rows = sorted(byd.values(), key=lambda x: x["d"], reverse=True)
