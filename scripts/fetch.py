@@ -1032,8 +1032,16 @@ def i13_list():
     r = requests.get("https://www.sec.gov/data-research/sec-markets-data/form-13f-data-sets", headers=SEC_UA, timeout=30)
     if r.status_code != 200:
         r = requests.get("https://www.sec.gov/dera/data/form-13f-data-sets", headers=SEC_UA, timeout=30)
-    zips = sorted(set(re.findall(r'href="([^"]+form13f\.zip)"', r.text)))
+    zips = list(set(re.findall(r'href="([^"]+form13f\.zip)"', r.text)))
     zips = [z if z.startswith("http") else "https://www.sec.gov" + z for z in zips]
+    def zend(z):   # 파일 이름의 기간 끝 날짜로 정렬 (2023q4_… / 01dec2024-28feb2025_…)
+        n = z.rsplit("/", 1)[-1]
+        m = re.match(r"(\d{4})q(\d)", n)
+        if m: return f"{m.group(1)}-{int(m.group(2)) * 3:02d}-28"
+        m = re.search(r"-(\d{2})([a-z]{3})(\d{4})_", n)
+        if m: return time.strftime("%Y-%m-%d", time.strptime(m.group(1) + m.group(2) + m.group(3), "%d%b%Y"))
+        return "0"
+    zips.sort(key=zend)
     print("13f list", r.status_code, len(zips), zips[-2:])
     save(os.path.join(I13_DIR, "list.json"), {"at": NOW, "zips": zips})
     return zips
@@ -1097,7 +1105,7 @@ def i13_map(state, quarter_data, need):
 def do_inst13f(us_syms):
     os.makedirs(I13_DIR, exist_ok=True)
     if not SEC_EMAIL: return
-    zips = i13_list()[-9:]   # 최근 약 2년
+    zips = i13_list()[-10:]   # 최근 약 2년 반
     st_p = os.path.join(I13_DIR, "state.json")
     state = load(st_p, {}) or {}
     done = set(state.get("done", []))
@@ -1107,9 +1115,14 @@ def do_inst13f(us_syms):
         t0 = time.time(); res = i13_process(z)
         if res:
             for p, cs in res.items():
-                save(os.path.join(I13_DIR, p + ".json"), cs)
+                if len(cs) < 2000: continue   # 늦게 낸 옛 분기 신고 몇 건은 버림 (분기 본 묶음만)
+                fp = os.path.join(I13_DIR, p + ".json")
+                if len(load(fp, {}) or {}) >= len(cs): continue
+                save(fp, cs)
             done.add(z); state["done"] = sorted(done)
             print("13f done", z, list(res), round(time.time() - t0))
+    for f in os.listdir(I13_DIR):   # 예전에 잘못 저장된 작은 분기 파일 정리
+        if re.match(r"\d{4}-\d{2}-\d{2}\.json$", f) and len(load(os.path.join(I13_DIR, f), {}) or {}) < 2000: os.remove(os.path.join(I13_DIR, f))
     periods = sorted(f[:-5] for f in os.listdir(I13_DIR) if re.match(r"\d{4}-\d{2}-\d{2}\.json$", f))
     if not periods: save(st_p, state); return
     latest = load(os.path.join(I13_DIR, periods[-1] + ".json"), {}) or {}
