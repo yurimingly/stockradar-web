@@ -970,6 +970,21 @@ def flow_kr(sym, old_rows=None):
         rows.append({"d": d, "ind": numk(it.get("individualPureBuyQuant")), "frn": numk(it.get("foreignerPureBuyQuant")),
                      "org": numk(it.get("organPureBuyQuant")), "close": numk(it.get("closePrice")), "frnRatio": numk(it.get("foreignerHoldRatio"))})
     byd = {x["d"]: x for x in (old_rows or [])}
+    # 모바일 API는 최근 60거래일만 줘서, 처음엔 옛 '외국인·기관 매매' 페이지(20일씩)로 약 1년을 채움 (개인 = -(외국인+기관) 추정)
+    if not old_rows or len(old_rows) <= 70:
+        for pg in range(1, 14):
+            try:
+                h = S.get(f"https://finance.naver.com/item/frgn.naver?code={code}&page={pg}", headers={"Referer": "https://finance.naver.com/"}, timeout=15)
+                h.encoding = "euc-kr"
+                trs = re.findall(r"<tr[^>]*onmouseover[^>]*>(.*?)</tr>", h.text, re.S)
+                if not trs: break
+                for tr in trs:
+                    tds = [re.sub(r"<[^>]+>|&nbsp;|\s", "", x) for x in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S)]
+                    if len(tds) < 9 or not re.match(r"\d{4}\.\d{2}\.\d{2}", tds[0]): continue
+                    d = tds[0].replace(".", "-"); org, frn, close, ratio = numk(tds[5]), numk(tds[6]), numk(tds[1]), numk(tds[8])
+                    if d not in byd and org is not None and frn is not None:
+                        byd[d] = {"d": d, "org": org, "frn": frn, "ind": -(org + frn), "est": True, "close": close, "frnRatio": ratio}
+            except Exception as e: print("frgn fail", sym, pg, e); break
     for x in rows:
         if x["d"]: byd[x["d"]] = x
     rows = sorted(byd.values(), key=lambda x: x["d"], reverse=True)
@@ -995,7 +1010,7 @@ def flow_us(sym):
 
 def do_flows(stocks):
     os.makedirs(FLOW_DIR, exist_ok=True)
-    todo = [s for s, st in stocks.items() if not st.get("etf") and not s.startswith("^") and stale(("fl2:" if is_kr(s) else "fl:") + s, 12 * 3600)][:120]
+    todo = [s for s, st in stocks.items() if not st.get("etf") and not s.startswith("^") and stale(("fl3:" if is_kr(s) else "fl:") + s, 12 * 3600)][:120]
     def one(sym):
         try:
             fp = os.path.join(FLOW_DIR, fname(sym) + ".json")
@@ -1014,7 +1029,7 @@ def do_flows(stocks):
             if len(snap) > 1:
                 hist = [h for h in hist if h["d"] != today] + [snap]
             save(fp, {"at": int(NOW * 1000), "kr": is_kr(sym), **f, "hist": hist[-500:]})   # 매일 비율을 쌓아 '과거 비율' 추이
-            mark(("fl2:" if is_kr(sym) else "fl:") + sym)
+            mark(("fl3:" if is_kr(sym) else "fl:") + sym)
         except Exception as e: print("flow fail", sym, e)
     with ThreadPoolExecutor(6) as ex: list(ex.map(one, todo))
     kr1 = next((s for s in todo if is_kr(s)), None)
