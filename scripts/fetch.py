@@ -1027,7 +1027,7 @@ def do_flows(stocks):
 # 종목별로 '기관이 가진 주식 수 합계'와 '보유 기관 수'를 분기마다 구해서, 주식 수(발행주식)로 나눠 기관 보유율 추이를 만듦.
 I13_DIR = path("inst13f")
 def i13_list():
-    st = load(os.path.join(I13_DIR, "list2.json"), {}) or {}
+    st = load(os.path.join(I13_DIR, "list3.json"), {}) or {}
     if st.get("at") and NOW - st["at"] < 7 * 86400: return st["zips"]
     r = requests.get("https://www.sec.gov/data-research/sec-markets-data/form-13f-data-sets", headers=SEC_UA, timeout=30)
     if r.status_code != 200:
@@ -1038,12 +1038,13 @@ def i13_list():
         n = z.rsplit("/", 1)[-1]
         m = re.match(r"(\d{4})q(\d)", n)
         if m: return f"{m.group(1)}-{int(m.group(2)) * 3:02d}-28"
-        m = re.search(r"-(\d{2})([a-z]{3})(\d{4})_", n)
+        m = re.search(r"-(\d{2})([a-zA-Z]{3})(\d{4})_", n)
         if m: return time.strftime("%Y-%m-%d", time.strptime(m.group(1) + m.group(2) + m.group(3), "%d%b%Y"))
         return "0"
     zips.sort(key=zend)
+    print("13f names", [z.rsplit("/", 1)[-1] for z in zips[-14:]])
     print("13f list", r.status_code, len(zips), zips[-2:])
-    save(os.path.join(I13_DIR, "list2.json"), {"at": NOW, "zips": zips})
+    save(os.path.join(I13_DIR, "list3.json"), {"at": NOW, "zips": zips})
     return zips
 
 def i13_process(url):
