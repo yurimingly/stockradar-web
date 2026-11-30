@@ -937,6 +937,78 @@ def do_backtest(universe, rate):
                  "years": years, "summary": summ})
     print("backtest", len(weeks), "weeks", weeks[-1]["d"] if weeks else "", summ)
 
+# ───────── 수급: 누가 사고 있나 ─────────
+# 한국 종목: 네이버 '투자자별 매매동향'(개인·외국인·기관 하루 순매수, 외국인 보유율)
+# 미국 종목: 개인·외국인 구분 자료가 없어서 대신 기관 보유율·상위 기관 증감·내부자(임원) 매매 → 매일 비율을 쌓아 '과거 비율' 추이로
+FLOW_DIR = path("flow")
+def numk(v):
+    if v is None: return None
+    if isinstance(v, (int, float)): return v
+    t = str(v).replace(",", "").replace("+", "").replace("%", "").strip()
+    try: return float(t)
+    except Exception: return None
+
+def flow_kr(sym):
+    code = sym.split(".")[0]
+    r = S.get(f"https://m.stock.naver.com/api/stock/{code}/trend", params={"pageSize": 60}, timeout=15)
+    if r.status_code != 200: print("flow kr", sym, r.status_code); return None
+    j = r.json()
+    items = j if isinstance(j, list) else (j.get("trends") or j.get("items") or j.get("result") or [])
+    if items and not getattr(flow_kr, "_logged", False): print("flow kr keys", list(items[0].keys())); flow_kr._logged = True
+    rows = []
+    for it in items:
+        d = str(it.get("bizdate") or it.get("localTradedAt") or it.get("date") or "")[:10].replace(".", "-")
+        if len(d) == 8 and d.isdigit(): d = f"{d[:4]}-{d[4:6]}-{d[6:]}"
+        rows.append({"d": d, "ind": numk(it.get("individualPureBuyQuant")), "frn": numk(it.get("foreignerPureBuyQuant")),
+                     "org": numk(it.get("organPureBuyQuant")), "close": numk(it.get("closePrice")), "frnRatio": numk(it.get("foreignerHoldRatio"))})
+    rows = [x for x in rows if x["d"]]
+    rows.sort(key=lambda x: x["d"], reverse=True)
+    return {"rows": rows[:60]}
+
+def flow_us(sym):
+    r = get(f"https://query2.finance.yahoo.com/v10/finance/quoteSummary/{urllib.parse.quote(sym)}?modules=majorHoldersBreakdown,institutionOwnership,netSharePurchaseActivity,insiderTransactions" + cq())
+    if not r or r.status_code != 200: return None
+    try: res = r.json()["quoteSummary"]["result"][0]
+    except Exception: return None
+    mh, io, ns, it = (res.get(k) or {} for k in ("majorHoldersBreakdown", "institutionOwnership", "netSharePurchaseActivity", "insiderTransactions"))
+    top = []
+    for o in (io.get("ownershipList") or [])[:10]:
+        top.append({"n": o.get("organization"), "pct": raw(o, "pctHeld"), "chg": raw(o, "pctChange"), "d": (o.get("reportDate") or {}).get("fmt")})
+    tx = []
+    for o in (it.get("transactions") or [])[:12]:
+        tx.append({"n": o.get("filerName"), "rel": o.get("filerRelation"), "txt": o.get("transactionText") or "", "d": (o.get("startDate") or {}).get("fmt"),
+                   "sh": raw(o, "shares"), "v": raw(o, "value")})
+    return {"inst": raw(mh, "institutionsPercentHeld"), "insider": raw(mh, "insidersPercentHeld"), "instCnt": raw(mh, "institutionsCount"),
+            "floatInst": raw(mh, "institutionsFloatPercentHeld"), "top": top, "tx": tx,
+            "ins6m": {"buy": raw(ns, "buyInfoShares"), "buyN": raw(ns, "buyInfoCount"), "sell": raw(ns, "sellInfoShares"), "sellN": raw(ns, "sellInfoCount"),
+                      "net": raw(ns, "netInfoShares"), "pctHeld": raw(ns, "totalInsiderShares") and raw(ns, "netPercentInsiderShares")}}
+
+def do_flows(stocks):
+    os.makedirs(FLOW_DIR, exist_ok=True)
+    todo = [s for s, st in stocks.items() if not st.get("etf") and not s.startswith("^") and stale("fl:" + s, 12 * 3600)][:120]
+    def one(sym):
+        try:
+            fp = os.path.join(FLOW_DIR, fname(sym) + ".json")
+            old = load(fp, {}) or {}
+            f = flow_kr(sym) if is_kr(sym) else flow_us(sym)
+            if not f: return
+            hist = old.get("hist") or []
+            today = time.strftime("%Y-%m-%d", time.gmtime(NOW + 9 * 3600))
+            snap = {"d": today}
+            if is_kr(sym):
+                fr = next((x["frnRatio"] for x in f["rows"] if x.get("frnRatio") is not None), None)
+                if fr is not None: snap["frn"] = fr
+            else:
+                if f.get("inst") is not None: snap["inst"] = round(f["inst"] * 100, 2)
+                if f.get("insider") is not None: snap["insider"] = round(f["insider"] * 100, 2)
+            if len(snap) > 1:
+                hist = [h for h in hist if h["d"] != today] + [snap]
+            save(fp, {"at": int(NOW * 1000), "kr": is_kr(sym), **f, "hist": hist[-500:]})   # 매일 비율을 쌓아 '과거 비율' 추이
+            mark("fl:" + sym)
+        except Exception as e: print("flow fail", sym, e)
+    with ThreadPoolExecutor(6) as ex: list(ex.map(one, todo))
+    print("flows", len(todo))
+
 def do_signals(stocks, q):
     """내 목록 + S&P 500 전 종목의 신호를 계산해서 signals.json 으로 (앱·웹앱의 '매수 신호 많은 종목' 화면용)"""
     sp = load(path("sp500.json"), {}) or {}
@@ -1655,6 +1727,8 @@ def main():
     except Exception as e: print('hub fail', e)
     try: do_ind(stocks)
     except Exception as e: print("ind fail", e)
+    try: do_flows(stocks)
+    except Exception as e: print("flows fail", e)
     try: do_signals(stocks, q)
     except Exception as e: print('signals fail', e)
     try: do_econ()
