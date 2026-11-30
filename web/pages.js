@@ -704,6 +704,7 @@ async function renderDetail(sym) {
       <div class="ranges">${RANGES2.map((r, i) => `<button data-r="${i}">${r[0]}</button>`).join("")}</div></div>
     <div class="card" id="dToday"></div>
     <div class="sec">🚦 매수 타이밍 신호</div><div class="card" id="dSig"><div class="spin">계산 중…</div></div>
+    ${st.etf ? "" : `<div class="sec">🏦 누가 사고 있나 (수급)</div><div class="card" id="dFlow"><div class="spin">불러오는 중…</div></div>`}
     ${st.desc || st.pts?.length ? `<div class="sec">📌 핵심 포인트</div><div class="card">${st.desc ? `<div class="b" style="margin-bottom:6px;font-size:15px">${esc(st.desc)}</div>` : ""}${(st.pts || []).map(p => `<div style="margin-top:3px;font-size:14px;line-height:1.45">• ${esc(p)}</div>`).join("")}</div>` : ""}
     <div class="sec">📝 내 메모</div><div class="card" id="memoCard" style="font-size:14px;line-height:1.45"></div>
     <div class="sec">🗞️ 최근 뉴스 AI 요약</div><div class="card" id="dAI"><div class="spin">뉴스 모으는 중…</div></div>
@@ -736,6 +737,7 @@ async function renderDetail(sym) {
     $("#dSecs").querySelectorAll("[data-addto]").forEach(b => b.onclick = () => { const s = S.sectors[+b.dataset.addto]; s.stocks.push({ t: sym, ko: st.ko, desc: st.desc || "", pts: st.pts || [], etf: !!st.etf }); S.deleted.delete(s.name + ":" + sym); S.save(); toast(s.name + "에 담았어요"); drawSecs(); });
   };
   drawSecs();
+  if (!st.etf) renderFlow(sym, kr);
 
   // 시세
   const qq = (await Y.quotes([sym]))[sym]; if (qq) Q[sym] = { ...Q[sym], ...qq };
@@ -1703,3 +1705,56 @@ $("#searchBtn").onclick = () => {
     run();
   });
 };
+
+// ───────────── 🏦 수급: 누가 사고 있나 ─────────────
+function sparkSvg(vals, color = "var(--accent)") {
+  vals = vals.filter(v => v != null); if (vals.length < 2) return "";
+  const mn = Math.min(...vals), mx = Math.max(...vals), w = 300, h = 46, r = mx - mn || 1;
+  const pts = vals.map((v, i) => `${(i / (vals.length - 1) * w).toFixed(1)},${(h - 4 - (v - mn) / r * (h - 8)).toFixed(1)}`).join(" ");
+  return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:46px"><polyline points="${pts}" fill="none" stroke="${color}" stroke-width="2"/></svg>`;
+}
+const FLOW = { per: LS.get("flowPer", 20) };
+async function renderFlow(sym, kr) {
+  const el = $("#dFlow"); if (!el) return;
+  const f = await data(`flow/${fname(sym)}.json`, 3600_000);
+  if (!f) { el.innerHTML = `<div class="sub">아직 수급 자료가 없어요. 내 목록 종목은 몇 시간 안에 채워져요.</div>`; return; }
+  const eok = v => v == null ? "—" : `${v > 0 ? "+" : ""}${Math.abs(v) >= 1e4 ? (v / 1e4).toFixed(1) + "조" : Math.round(v).toLocaleString() + "억"}`;
+  let h = "";
+  if (f.kr && f.rows?.length) {
+    const rows = f.rows, per = FLOW.per, sl = rows.slice(0, per);
+    const sum = k => sl.reduce((a, x) => a + (x[k] || 0) * (x.close || 0), 0) / 1e8;   // 억원 (주식 수 × 종가)
+    const parts = [["개인", "ind"], ["외국인", "frn"], ["기관", "org"]].map(([l, k]) => [l, sum(k)]);
+    const mx = Math.max(...parts.map(p => Math.abs(p[1])), 1);
+    h += chipsHtml([[5, "5일"], [20, "20일"], [60, "60일"]], per, "fper");
+    h += `<div class="sub" style="margin:6px 0">최근 ${sl.length}거래일 순매수 (산 금액 − 판 금액)</div>` + parts.map(([l, v]) => `<div class="row" style="align-items:center;gap:8px;margin:5px 0"><span style="width:46px" class="small b">${l}</span>
+      <div style="flex:1;height:14px;background:var(--card2);border-radius:7px;position:relative"><div style="position:absolute;${v >= 0 ? "left:50%" : "right:50%"};width:${Math.abs(v) / mx * 50}%;height:100%;border-radius:7px;background:${v >= 0 ? "var(--green)" : "var(--red)"}"></div></div>
+      <span class="small b ${cls(v)}" style="width:76px;text-align:right">${eok(v)}</span></div>`).join("");
+    const fr = rows.filter(x => x.frnRatio != null);
+    if (fr.length) {
+      const now = fr[0].frnRatio, old = fr[fr.length - 1].frnRatio;
+      h += `<div class="between" style="margin-top:10px"><span class="small b">외국인 보유율</span><span class="small"><b>${now.toFixed(2)}%</b> <span class="sub">(${fr.length}일 전 ${old.toFixed(2)}% → ${now - old >= 0 ? "+" : ""}${(now - old).toFixed(2)}%p)</span></span></div>` + sparkSvg(fr.map(x => x.frnRatio).reverse());
+    }
+    const hist = (f.hist || []).filter(x => x.frn != null);
+    if (hist.length > 60) h += `<div class="small b" style="margin-top:6px">외국인 보유율 장기 추이 (${hist[0].d}부터)</div>` + sparkSvg(hist.map(x => x.frn));
+    h += `<table class="mini" style="width:100%;font-size:12px;margin-top:10px"><tr><th style="text-align:left">날짜</th><th>개인</th><th>외국인</th><th>기관</th></tr>` +
+      rows.slice(0, 10).map(x => `<tr><td style="text-align:left">${x.d.slice(5)}</td>${["ind", "frn", "org"].map(k => { const v = (x[k] || 0) * (x.close || 0) / 1e8; return `<td class="${cls(v)}">${eok(v)}</td>`; }).join("")}</tr>`).join("") + `</table>`;
+    h += `<div class="sub" style="margin-top:6px">출처: 네이버 증권 투자자별 매매동향 · 금액은 주식 수 × 그날 종가로 계산한 대략값</div>`;
+  } else {
+    const p = v => v == null ? "—" : (v * 100).toFixed(1) + "%";
+    h += `<div class="sub" style="line-height:1.5">미국은 개인·외국인 구분 매매 자료가 공개되지 않아요. 대신 <b>기관이 얼마나 갖고 있는지</b>와 <b>회사 임원(내부자)이 사고파는지</b>를 봐요.</div>
+      <div class="row" style="gap:8px;margin-top:8px">${[["기관 보유", p(f.inst)], ["내부자 보유", p(f.insider)], ["기관 수", f.instCnt ? f.instCnt.toLocaleString() + "곳" : "—"]].map(([l, v]) => `<div class="card" style="flex:1;margin:0;padding:10px;text-align:center;background:var(--card2)"><div class="sub">${l}</div><div class="b" style="font-size:17px;margin-top:2px">${v}</div></div>`).join("")}</div>`;
+    const hist = (f.hist || []).filter(x => x.inst != null);
+    h += hist.length >= 2 ? `<div class="small b" style="margin-top:10px">기관 보유율 추이 (${hist[0].d}부터 매일 기록)</div>${sparkSvg(hist.map(x => x.inst))}`
+      : `<div class="sub" style="margin-top:8px">기관 보유율은 오늘부터 매일 기록해서, 쌓이면 추이 그래프로 보여줘요.</div>`;
+    if (f.top?.length) h += `<div class="small b" style="margin-top:10px">상위 기관 · 지난 분기 대비</div>` + f.top.slice(0, 6).map(o => `<div class="between" style="padding:5px 0;border-top:1px solid var(--line)"><span class="small ell" style="max-width:60%">${esc(o.n || "")}</span><span class="small">${p(o.pct)} <b class="${cls(o.chg)}">${o.chg == null ? "" : (o.chg >= 0 ? "▲" : "▼") + Math.abs(o.chg * 100).toFixed(1) + "%"}</b></span></div>`).join("");
+    const i6 = f.ins6m || {};
+    if (i6.buyN != null || i6.sellN != null) {
+      const net = i6.net || 0;
+      h += `<div class="between" style="margin-top:10px"><span class="small b">임원(내부자) 최근 6개월</span><span class="small">매수 ${i6.buyN || 0}건 · 매도 ${i6.sellN || 0}건 · <b class="${cls(net)}">순 ${net > 0 ? "매수" : net < 0 ? "매도" : "0"} ${Math.abs(net).toLocaleString()}주</b></span></div>`;
+    }
+    if (f.tx?.length) h += f.tx.slice(0, 6).map(t => `<div style="padding:5px 0;border-top:1px solid var(--line)"><div class="between"><span class="small b ell" style="max-width:65%">${esc(t.n || "")}</span><span class="sub">${esc(t.d || "")}</span></div><div class="sub">${esc(t.rel || "")}${t.txt ? " · " + esc(t.txt) : ""}</div></div>`).join("");
+    h += `<div class="sub" style="margin-top:6px">출처: Yahoo Finance (기관 보유는 분기 공시 13F 기준이라 1~3개월 늦어요)</div>`;
+  }
+  el.innerHTML = h;
+  bindChips(el, "fper", v => { FLOW.per = v; LS.set("flowPer", v); renderFlow(sym, kr); });
+}
