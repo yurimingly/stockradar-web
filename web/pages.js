@@ -1601,6 +1601,17 @@ function fomcHtml(f, kst) {
   if (past.length) h += `<div class="small b" style="margin-top:10px">지난 결정 · 그날 S&P 500</div>` + past.map(m => `<div class="between" style="padding:5px 0;border-top:1px solid var(--line)"><span class="small">${m.d}</span><span class="small"><b class="${m.chg > 0 ? "r" : m.chg < 0 ? "g" : ""}">${m.chg > 0 ? "인상 +" + m.chg.toFixed(2) + "%p" : m.chg < 0 ? "인하 " + m.chg.toFixed(2) + "%p" : "동결"}</b> · S&P ${m.spx == null ? "—" : `<span class="${cls(m.spx)}">${pct(m.spx)}</span>`}</span></div>`).join("");
   return h + `<div class="sub" style="margin-top:6px">출처: 연준 공식 일정 · 금리는 FRED</div></div>`;
 }
+// 🇰🇷 한국 기준금리(금통위)
+function bokHtml(b, kst) {
+  if (!b?.meetings?.length) return "";
+  const now = Date.now(), next = b.meetings.find(m => m.ms > now - 3 * 3600_000), dd = next ? Math.ceil((next.ms - now) / 86400_000) : null;
+  let h = `<div class="sec">🇰🇷 한국 기준금리 (금통위) 발표일</div><div class="card"><div class="between"><span class="small">지금 기준금리</span><b style="font-size:18px">${b.rate.toFixed(2)}%</b></div>`;
+  if (next) h += `<div class="between" style="margin-top:6px"><span class="small">다음 발표</span><span><b class="ac">${kst(next.ms)}</b> <span class="badge" style="background:var(--accent);font-size:11px;padding:2px 7px">${dd <= 0 ? "오늘" : "D-" + dd}</span></span></div><div class="sub" style="margin-top:4px">보통 오전 10시쯤 발표, 11시 총재 기자간담회.</div>`;
+  h += `<div class="small b" style="margin-top:10px">앞으로 일정</div>` + b.meetings.filter(m => m.ms > now).slice(0, 8).map(m => `<div style="padding:5px 0;border-top:1px solid var(--line)" class="small">${kst(m.ms)}</div>`).join("");
+  const past = b.meetings.filter(m => m.ms < now && m.chg != null).reverse();
+  if (past.length) h += `<div class="small b" style="margin-top:10px">지난 결정 · 그날 코스피</div>` + past.map(m => `<div class="between" style="padding:5px 0;border-top:1px solid var(--line)"><span class="small">${m.d}</span><span class="small"><b class="${m.chg > 0 ? "r" : m.chg < 0 ? "g" : ""}">${m.chg > 0 ? "인상 +" + m.chg.toFixed(2) + "%p" : m.chg < 0 ? "인하 " + m.chg.toFixed(2) + "%p" : "동결"}</b> · 코스피 ${m.ks == null ? "—" : `<span class="${cls(m.ks)}">${pct(m.ks)}</span>`}</span></div>`).join("");
+  return h + `<div class="sub" style="margin-top:6px">출처: 한국은행 금통위 일정 (2027년 일정은 2026.10.29 의결)</div></div>`;
+}
 async function renderEcon() {
   setHeader("📅 경제 캘린더", true);
   $("#app").innerHTML = `<div class="spin">불러오는 중…</div>`;
@@ -1608,7 +1619,7 @@ async function renderEcon() {
   if (!d) { $("#app").innerHTML = note("아직 데이터가 없어요. GitHub이 3시간마다 모아요."); return; }
   const kst = ms => new Date(ms).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
   const dayKey = ms => new Date(ms).toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul", month: "long", day: "numeric", weekday: "short" });
-  let h = fomcHtml(await data("fomc.json", 3600_000), kst);
+  let h = fomcHtml(await data("fomc.json", 3600_000), kst) + bokHtml(await data("bok.json", 3600_000), kst);
   h += `<div class="sec">🗓 이번 주·다음 주 미국 주요 발표 (한국시간)</div>`;
   const up = (d.up || []).filter(e => e.at > Date.now() - 86400_000 * 2);
   if (!up.length) h += note("예정된 주요 발표가 없어요.");
