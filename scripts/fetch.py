@@ -1150,6 +1150,101 @@ def do_inst13f(us_syms):
         f["i13"] = ser
         save(fp, f)
 
+# ───────── 다모다란식 적정 주가 (FCFF DCF, NYU 애스워스 다모다란 교수의 기본 모델) ─────────
+# 1) 매출: 1~5년은 성장률 g, 6~10년은 무위험금리까지 줄어듦  2) 영업이익률: 지금 → 목표 마진으로 10년에 걸쳐 수렴
+# 3) 재투자 = 매출 증가분 ÷ 매출/투하자본(효율)  4) 세율: 실효세율 → 법정세율  5) 할인율: 자본비용(WACC) → 10년차엔 성숙기업 수준
+# 6) 10년 뒤 영구가치: 성장 = 무위험금리, 재투자율 = g / ROIC   7) 주주가치 = 영업가치 + 현금 − 부채 → 1주당 가치
+DCF_DIR = path("dcf")
+ERP = 0.045          # 주식 위험 프리미엄 (다모다란이 매달 발표하는 미국 내재 ERP 근처)
+KR_CRP = 0.007       # 한국 국가 위험 프리미엄 (다모다란 국가별 자료 근처)
+def dcf_run(rev, m0, m_t, g1, s2c, tax_e, tax_m, beta, rf, de, cash, debt, shares, minority=0.0):
+    erp = ERP
+    coe = rf + beta * erp
+    cod = (rf + 0.02) * (1 - tax_m)
+    wacc0 = coe * (1 - de) + cod * de
+    wacc_t = rf + 0.045   # 성숙기업 자본비용 (다모다란: 무위험 + 4.5%)
+    g_t = rf
+    rows, pv, df = [], 0.0, 1.0
+    r_prev = rev
+    for y in range(1, 11):
+        g = g1 if y <= 5 else g1 - (g1 - g_t) * (y - 5) / 5
+        r = r_prev * (1 + g)
+        m = m0 + (m_t - m0) * y / 10
+        tax = tax_e + (tax_m - tax_e) * max(0, y - 5) / 5
+        ebit = r * m
+        nopat = ebit * (1 - tax) if ebit > 0 else ebit
+        reinv = (r - r_prev) / s2c
+        fcff = nopat - reinv
+        w = wacc0 if y <= 5 else wacc0 + (wacc_t - wacc0) * (y - 5) / 5
+        df /= (1 + w)
+        pv += fcff * df
+        rows.append({"y": y, "g": round(g * 100, 1), "rev": r, "m": round(m * 100, 1), "fcff": fcff, "w": round(w * 100, 2)})
+        r_prev = r
+    r11 = r_prev * (1 + g_t)
+    nopat11 = r11 * m_t * (1 - tax_m)
+    roic_t = wacc_t                            # 다모다란 기본: 성숙기엔 ROIC = 자본비용
+    tv = nopat11 * (1 - g_t / roic_t) / (wacc_t - g_t)
+    pv_tv = tv * df
+    equity = pv + pv_tv + cash - debt - minority
+    return {"value": equity / shares if shares else None, "pv10": pv, "pvTV": pv_tv, "wacc0": round(wacc0 * 100, 2), "rows": rows}
+
+def do_dcf(stocks, q):
+    os.makedirs(DCF_DIR, exist_ok=True)
+    tnx = (q.get("^TNX") or {}).get("price")
+    if not tnx:
+        try: tnx = (S.get("https://query1.finance.yahoo.com/v8/finance/chart/%5ETNX?range=5d&interval=1d", timeout=15).json()["chart"]["result"][0]["meta"]["regularMarketPrice"])
+        except Exception: tnx = 4.2
+    rf_us = tnx / 100
+    todo = [s for s, st in stocks.items() if not st.get("etf") and not s.startswith("^") and stale("dcf:" + s, 24 * 3600)][:120]
+    def one(sym):
+        try:
+            r = get(f"https://query2.finance.yahoo.com/v10/finance/quoteSummary/{urllib.parse.quote(sym)}?modules=financialData,defaultKeyStatistics,summaryDetail,incomeStatementHistory,earningsTrend,price" + cq())
+            if not r or r.status_code != 200: return
+            res = r.json()["quoteSummary"]["result"][0]
+            fd, ks, sd, pr = (res.get(k) or {} for k in ("financialData", "defaultKeyStatistics", "summaryDetail", "price"))
+            ish = ((res.get("incomeStatementHistory") or {}).get("incomeStatementHistory") or [])
+            rev = raw(fd, "totalRevenue"); m0 = raw(fd, "operatingMargins"); px = raw(fd, "currentPrice") or raw(pr, "regularMarketPrice")
+            shares = raw(ks, "sharesOutstanding") or raw(pr, "sharesOutstanding")
+            if not rev or not shares or not px or m0 is None: return
+            cash, debt = raw(fd, "totalCash") or 0, raw(fd, "totalDebt") or 0
+            beta = raw(sd, "beta") or raw(ks, "beta") or 1.0
+            beta = min(max(beta, 0.6), 2.2)   # 극단값 다듬기
+            kr = is_kr(sym)
+            rf = 0.03 + KR_CRP if kr else rf_us
+            tax_m = 0.24 if kr else 0.25
+            tax_e = tax_m
+            if ish:
+                pt, tx = raw(ish[0], "incomeBeforeTax"), raw(ish[0], "incomeTaxExpense")
+                if pt and pt > 0 and tx is not None: tax_e = min(max(tx / pt, 0.0), 0.35)
+            # 성장률: 내년 매출 예상 성장(애널리스트) → 없으면 최근 매출 성장, 0~40%로 제한
+            g_est = None
+            for t in ((res.get("earningsTrend") or {}).get("trend") or []):
+                if t.get("period") == "+1y": g_est = raw(t.get("revenueEstimate") or {}, "growth")
+            g_hist = raw(fd, "revenueGrowth")
+            g1 = g_est if g_est is not None else (g_hist if g_hist is not None else 0.05)
+            g1 = min(max(g1, -0.05), 0.40)
+            gm = raw(fd, "grossMargins") or 0.4
+            # 목표 영업이익률: 지금 이익을 내면 지금과 매출총이익률의 40% 중 큰 쪽(최대 60%), 적자면 매출총이익률의 30%까지 회복 가정
+            m_t = min(max(m0, gm * 0.4), 0.60) if m0 > 0 else max(gm * 0.3, 0.05)
+            mcap = px * shares
+            de = debt / (debt + mcap) if debt + mcap else 0
+            ic = (raw(ks, "bookValue") or 0) * shares + debt - cash
+            s2c = rev / ic if ic and ic > 0 else 1.5
+            s2c = min(max(s2c, 0.8), 4.0)
+            inp = {"rev": rev, "m0": m0, "mT": m_t, "g1": g1, "s2c": s2c, "taxE": tax_e, "taxM": tax_m, "beta": beta, "rf": rf, "de": de,
+                   "cash": cash, "debt": debt, "shares": shares, "px": px, "gSrc": "애널리스트 내년 매출 예상" if g_est is not None else "최근 매출 성장률", "erp": ERP, "kr": kr}
+            sc = {}
+            for name, gm_, mm_ in (("bear", 0.6, 0.8), ("base", 1.0, 1.0), ("bull", 1.3, 1.15)):
+                g_ = g1 * gm_ if g1 > 0 else g1
+                out = dcf_run(rev, m0, min(m_t * mm_, 0.5), g_, s2c, tax_e, tax_m, beta, rf, de, cash, debt, shares)
+                sc[name] = {"value": out["value"], "g1": g_, "mT": min(m_t * mm_, 0.5), "up": (out["value"] / px - 1) * 100 if out["value"] else None,
+                            "pvTV": out["pvTV"], "pv10": out["pv10"], "wacc": out["wacc0"], **({"rows": out["rows"]} if name == "base" else {})}
+            save(os.path.join(DCF_DIR, fname(sym) + ".json"), {"at": int(NOW * 1000), "in": inp, "sc": sc})
+            mark("dcf:" + sym)
+        except Exception as e: print("dcf fail", sym, e)
+    with ThreadPoolExecutor(6) as ex: list(ex.map(one, todo))
+    print("dcf", len(todo), "rf", rf_us)
+
 def do_signals(stocks, q):
     """내 목록 + S&P 500 전 종목의 신호를 계산해서 signals.json 으로 (앱·웹앱의 '매수 신호 많은 종목' 화면용)"""
     sp = load(path("sp500.json"), {}) or {}
@@ -1955,6 +2050,8 @@ def main():
     except Exception as e: print("flows fail", e)
     try: do_inst13f([s for s, st in stocks.items() if not st.get("etf") and not is_kr(s) and not s.startswith("^")])
     except Exception as e: print("13f fail", e)
+    try: do_dcf(stocks, q)
+    except Exception as e: print("dcf fail", e)
     try: do_signals(stocks, q)
     except Exception as e: print('signals fail', e)
     try: do_econ()
