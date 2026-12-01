@@ -1196,7 +1196,7 @@ def do_dcf(stocks, q):
         try: tnx = (S.get("https://query1.finance.yahoo.com/v8/finance/chart/%5ETNX?range=5d&interval=1d", timeout=15).json()["chart"]["result"][0]["meta"]["regularMarketPrice"])
         except Exception: tnx = 4.2
     rf_us = tnx / 100
-    todo = [s for s, st in stocks.items() if not st.get("etf") and not s.startswith("^") and stale("dcf2:" + s, 24 * 3600)][:150]
+    todo = [s for s, st in stocks.items() if not st.get("etf") and not s.startswith("^") and stale("dcf3:" + s, 24 * 3600)][:150]
     def one(sym):
         try:
             r = get(f"https://query2.finance.yahoo.com/v10/finance/quoteSummary/{urllib.parse.quote(sym)}?modules=financialData,defaultKeyStatistics,summaryDetail,incomeStatementHistory,earningsTrend,price" + cq())
@@ -1229,6 +1229,10 @@ def do_dcf(stocks, q):
             m_t = min(max(m0, gm * 0.4), 0.60) if m0 > 0 else max(gm * 0.3, 0.05)
             # 경기를 타는 회사(반도체 등): 지금 이익률이 최근 4년 평균보다 30% 넘게 높으면 '꼭대기'일 수 있어 평균 쪽으로 되돌림 (다모다란의 정상화 이익률)
             hist_m = [raw(x, "operatingIncome") / raw(x, "totalRevenue") for x in ish if raw(x, "totalRevenue") and raw(x, "operatingIncome") is not None]
+            if len(hist_m) < 3:   # Yahoo 요약에 없으면 백테스트용으로 받아 둔 연간 실적(최근 4년+)에서
+                bf = (load(os.path.join(BT_DIR, fname(sym) + ".json"), {}) or {}).get("f") or {}
+                yrs = sorted(bf.items(), key=lambda kv: int(kv[0]))[-4:]
+                hist_m = [v["OperatingIncome"] / v["TotalRevenue"] for _, v in yrs if v.get("TotalRevenue") and v.get("OperatingIncome") is not None]
             avg_m = sum(hist_m) / len(hist_m) if len(hist_m) >= 3 else None
             if avg_m is not None and avg_m > 0 and m0 > avg_m * 1.3: m_t = min(m_t, (m0 + avg_m) / 2)
             mcap = px * shares
@@ -1251,7 +1255,7 @@ def do_dcf(stocks, q):
                 sc[name] = {"value": out["value"], "g1": g_, "gMid": gmid_, "mT": min(m_t * mm_, 0.6), "up": (out["value"] / px - 1) * 100 if out["value"] else None,
                             "pvTV": out["pvTV"], "pv10": out["pv10"], "wacc": out["wacc0"], **({"rows": out["rows"]} if name == "base" else {})}
             save(os.path.join(DCF_DIR, fname(sym) + ".json"), {"at": int(NOW * 1000), "in": inp, "sc": sc})
-            mark("dcf2:" + sym)
+            mark("dcf3:" + sym)
         except Exception as e: print("dcf fail", sym, e)
     with ThreadPoolExecutor(6) as ex: list(ex.map(one, todo))
     print("dcf", len(todo), "rf", rf_us)
