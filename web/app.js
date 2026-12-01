@@ -695,15 +695,24 @@ function renderSettings() {
   $("#app").innerHTML = `<div class="card"><div class="b">🤖 AI 뉴스 요약 (Gemini)</div>
       <div class="sub" style="margin:6px 0">무료 키를 넣으면 종목마다 최근 뉴스를 AI가 한국어로 요약해줘요. 키는 이 아이폰에만 저장되고 다른 곳으로 보내지 않아요.<br>
       키 발급(무료): <a target="_blank" href="https://aistudio.google.com/apikey">https://aistudio.google.com/apikey</a> → Create API key → 복사</div>
-      <div class="sub b" style="margin-top:8px">무료 키</div><input id="kFree" placeholder="AIza… 로 시작하는 키" value="${esc(LS.get("gemFree", ""))}">
-      <div class="sub b" style="margin-top:10px">유료 키 (선택)</div><input id="kPaid" placeholder="없으면 비워두세요" value="${esc(LS.get("gemPaid", ""))}">
+      <div class="sub b" style="margin-top:8px">무료 키</div><div class="row" style="gap:6px"><input id="kFree" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="AIza… 로 시작하는 키" value="${esc(LS.get("gemFree", ""))}" style="flex:1"><button class="btn" data-paste="kFree" style="width:auto;padding:8px 10px">📋 붙여넣기</button></div><div class="sub" id="kFreeSt"></div>
+      <div class="sub b" style="margin-top:10px">유료 키 (선택)</div><div class="row" style="gap:6px"><input id="kPaid" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="없으면 비워두세요" value="${esc(LS.get("gemPaid", ""))}" style="flex:1"><button class="btn" data-paste="kPaid" style="width:auto;padding:8px 10px">📋 붙여넣기</button></div><div class="sub" id="kPaidSt"></div>
       <div class="sub" style="margin-top:6px">무료 사용량을 다 쓰면, 유료 키가 있을 때만 <b>예상 금액을 먼저 보여주고 확인을 받은 뒤</b> 써요. 지금까지 유료 사용: 약 ${Math.round(LS.get("gemSpent", 0))}원</div>
       <button class="btn" id="kSave" style="margin-top:10px">저장</button></div>
     <div class="card"><div class="b">아이폰 홈 화면에 추가하기</div><div class="sub" style="margin-top:6px">사파리 아래쪽 공유 버튼(□↑) → "홈 화면에 추가" → 추가. 이후엔 앱처럼 전체 화면으로 열려요.</div></div>
     <div class="card"><div class="b">데이터</div><div class="sub" style="margin-top:6px">섹터·관심·메모는 이 아이폰(사파리)에만 저장돼요. 사파리 방문 기록을 지우면 같이 지워질 수 있어요.</div>
       <button class="btn ghost" id="resetBtn" style="margin-top:10px">섹터를 기본값으로 초기화</button></div>
     <div class="card sub">StockRadar 웹 · 안드로이드 앱과 같은 기준 · 데이터는 약 20분마다 갱신 (실시간 아님) · 시세 Yahoo Finance, 뉴스 Google News, 공포·탐욕 CNN</div>`;
-  $("#kSave").onclick = () => { LS.set("gemFree", $("#kFree").value.trim()); LS.set("gemPaid", $("#kPaid").value.trim()); toast("저장했어요"); };
+  // 키: 공백·줄바꿈 제거, 붙여넣은 글에 다른 글자가 섞여도 AIza… 부분만 꺼냄, 모양 바로 확인
+  const cleanKey = t => { t = (t || "").replace(/\s/g, ""); return (t.match(/AIza[0-9A-Za-z_\-]{30,}/) || [t])[0]; };
+  const chk = id => { const k = $("#" + id).value.trim(), st = $("#" + id + "St"); if (!st) return;
+    st.textContent = !k ? "" : k.startsWith("AIza") && k.length >= 35 && k.length <= 45 ? `✅ 키 모양 정상 (${k.length}자 · ${k.slice(0, 6)}…${k.slice(-4)})` : `⚠️ Gemini 키는 AIza로 시작하고 39자예요 (지금 ${k.length}자)`; };
+  ["kFree", "kPaid"].forEach(id => { $("#" + id).oninput = () => chk(id); chk(id); });
+  document.querySelectorAll("[data-paste]").forEach(b => b.onclick = async () => {
+    try { const t = await navigator.clipboard.readText(); if (!t) return toast("클립보드가 비어 있어요"); $("#" + b.dataset.paste).value = cleanKey(t); chk(b.dataset.paste); toast("붙여넣었어요"); }
+    catch { toast("붙여넣기 권한이 막혔어요. 칸을 꾹 눌러 '붙여넣기'를 눌러 주세요"); $("#" + b.dataset.paste).focus(); }
+  });
+  $("#kSave").onclick = () => { LS.set("gemFree", cleanKey($("#kFree").value)); LS.set("gemPaid", cleanKey($("#kPaid").value)); toast("저장했어요"); };
   $("#resetBtn").onclick = () => { if (confirm("섹터와 종목 목록을 기본값으로 되돌릴까요? (관심·메모는 유지)")) { S.sectors = JSON.parse(JSON.stringify(CATALOG)); S.deleted.clear(); S.save(); toast("초기화했어요"); go(""); } };
 }
 
