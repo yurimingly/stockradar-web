@@ -710,7 +710,8 @@ async function renderDetail(sym) {
     <div class="sec">🗞️ 최근 뉴스 AI 요약</div><div class="card" id="dAI"><div class="spin">뉴스 모으는 중…</div></div>
     <div class="sec">📊 주요 지표</div><div class="card" id="dMetrics"><div class="spin">불러오는 중…</div></div>
     ${st.etf ? "" : `<div class="sec">📐 가치평가 지표</div><div class="card" id="dVM"><div class="spin">불러오는 중…</div></div>
-    <div class="sec">⚖️ 적정 PER · 적정 주가</div><div class="card" id="dVal"><div class="spin">불러오는 중…</div></div>`}
+    <div class="sec">⚖️ 적정 PER · 적정 주가</div><div class="card" id="dVal"><div class="spin">불러오는 중…</div></div>
+    <div class="sec">🎓 다모다란식 적정 주가 (DCF)</div><div class="card" id="dDcf"><div class="spin">불러오는 중…</div></div>`}
     <div id="dDivWrap" class="hidden"><div class="sec">💵 배당 분석</div><div class="card" id="dDiv"></div></div>
     ${st.etf ? "" : `<div class="sec">🧠 투자 대가 관점</div><div id="dGuru"><div class="spin">불러오는 중…</div></div>`}
     <div id="dAboutWrap" class="hidden"><div class="sec">${st.etf ? "🧺 ETF 정보" : "🏢 회사 정보"}</div><div class="card" id="dAbout"></div></div>
@@ -737,7 +738,7 @@ async function renderDetail(sym) {
     $("#dSecs").querySelectorAll("[data-addto]").forEach(b => b.onclick = () => { const s = S.sectors[+b.dataset.addto]; s.stocks.push({ t: sym, ko: st.ko, desc: st.desc || "", pts: st.pts || [], etf: !!st.etf }); S.deleted.delete(s.name + ":" + sym); S.save(); toast(s.name + "에 담았어요"); drawSecs(); });
   };
   drawSecs();
-  if (!st.etf) renderFlow(sym, kr);
+  if (!st.etf) { renderFlow(sym, kr); renderDcf(sym); }
 
   // 시세
   const qq = (await Y.quotes([sym]))[sym]; if (qq) Q[sym] = { ...Q[sym], ...qq };
@@ -1814,4 +1815,37 @@ async function renderFlow(sym, kr) {
   }
   el.innerHTML = h;
   bindChips(el, "fper", v => { FLOW.per = v; LS.set("flowPer", v); renderFlow(sym, kr); });
+}
+
+// ───────────── 🎓 다모다란식 적정 주가 (FCFF DCF) ─────────────
+const DCF = { sc: "base" };
+async function renderDcf(sym) {
+  const el = $("#dDcf"); if (!el) return;
+  const f = await data(`dcf/${fname(sym)}.json`, 3600_000);
+  if (!f?.sc?.base?.value) { el.innerHTML = `<div class="sub">아직 계산 전이에요. 내 목록 종목은 하루에 한 번 계산해요.</div>`; return; }
+  const i = f.in, px = i.px, S0 = f.sc, cur = S0[DCF.sc] || S0.base, mo = v => money(v, sym);
+  const P = v => (v * 100).toFixed(1) + "%", big = v => { const a = Math.abs(v), u = i.kr ? [[1e12, "조"], [1e8, "억"]] : [[1e12, "T"], [1e9, "B"], [1e6, "M"]]; for (const [d, l] of u) if (a >= d) return (v / d).toFixed(1) + l; return Math.round(v).toLocaleString(); };
+  const vals = ["bear", "base", "bull"].map(k => S0[k].value).filter(v => v > 0), lo = Math.min(px, ...vals) * 0.85, hi = Math.max(px, ...vals) * 1.1, pos = v => Math.max(0, Math.min(100, (v - lo) / (hi - lo) * 100));
+  const up = cur.up, verdict = up == null ? "" : up > 20 ? "싸 보여요 (저평가)" : up < -20 ? "비싸 보여요 (고평가)" : "적정 가격 근처";
+  let h = chipsHtml([["bear", "보수적"], ["base", "기본"], ["bull", "낙관적"]], DCF.sc, "dsc");
+  h += `<div class="between" style="margin-top:8px"><span class="small">이 가정의 적정 주가</span><b style="font-size:22px">${mo(cur.value)}</b></div>
+    <div class="between"><span class="small">지금 주가 ${mo(px)}</span><b class="${cls(up)}">${up == null ? "" : (up >= 0 ? "+" : "") + up.toFixed(0) + "%"} · ${verdict}</b></div>
+    <div style="position:relative;height:34px;margin:14px 4px 4px"><div style="position:absolute;top:14px;left:0;right:0;height:6px;border-radius:3px;background:var(--card2)"></div>
+    <div style="position:absolute;top:14px;left:${pos(S0.bear.value)}%;width:${pos(S0.bull.value) - pos(S0.bear.value)}%;height:6px;border-radius:3px;background:var(--accent);opacity:.5"></div>
+    ${[["보수", S0.bear.value], ["기본", S0.base.value], ["낙관", S0.bull.value]].map(([l, v]) => `<div style="position:absolute;left:${pos(v)}%;top:0;transform:translateX(-50%);font-size:10px;color:var(--sub)">${l}</div><div style="position:absolute;left:${pos(v)}%;top:12px;width:2px;height:10px;background:var(--accent)"></div>`).join("")}
+    <div style="position:absolute;left:${pos(px)}%;top:10px;transform:translateX(-50%);width:12px;height:12px;border-radius:50%;background:var(--text)"></div><div style="position:absolute;left:${pos(px)}%;top:24px;transform:translateX(-50%);font-size:10px">지금</div></div>`;
+  h += `<div class="small b" style="margin-top:12px">이 계산에 쓴 가정</div><table class="mini" style="width:100%;font-size:12px">
+    <tr><td style="text-align:left">매출 (최근 1년)</td><td>${big(i.rev)}</td></tr>
+    <tr><td style="text-align:left">1~5년 매출 성장률</td><td>${P(cur.g1)} <span class="sub">(${esc(i.gSrc)}) → 10년차 ${P(i.rf)}까지 줄어듦</span></td></tr>
+    <tr><td style="text-align:left">영업이익률</td><td>지금 ${P(i.m0)} → 10년차 ${P(cur.mT)}</td></tr>
+    <tr><td style="text-align:left">재투자 효율 (매출÷투하자본)</td><td>${i.s2c.toFixed(2)}</td></tr>
+    <tr><td style="text-align:left">할인율 (자본비용)</td><td>${cur.wacc}% <span class="sub">= 무위험 ${P(i.rf)} + 베타 ${i.beta.toFixed(2)} × 위험프리미엄 ${P(i.erp)}</span></td></tr>
+    <tr><td style="text-align:left">세율</td><td>${P(i.taxE)} → ${P(i.taxM)}</td></tr>
+    <tr><td style="text-align:left">현금 / 부채</td><td>${big(i.cash)} / ${big(i.debt)}</td></tr>
+    <tr><td style="text-align:left">10년 뒤 가치 비중</td><td>${(cur.pvTV / (cur.pvTV + cur.pv10) * 100).toFixed(0)}%</td></tr></table>`;
+  if (S0.base.rows) h += `<details style="margin-top:8px"><summary class="small ac">10년 예상 (기본 가정) 펼치기</summary><table class="mini" style="width:100%;font-size:11.5px;margin-top:4px"><tr><th>년</th><th>성장</th><th>매출</th><th>이익률</th><th>자유현금흐름</th></tr>` +
+    S0.base.rows.map(r => `<tr><td>${r.y}</td><td>${r.g}%</td><td>${big(r.rev)}</td><td>${r.m}%</td><td class="${cls(r.fcff)}">${big(r.fcff)}</td></tr>`).join("") + `</table></details>`;
+  h += `<div class="sub" style="margin-top:8px;line-height:1.5">다모다란(NYU 교수) 기본 모델: 앞으로 10년 동안 회사가 벌 현금(세후 영업이익 − 재투자)을 위험만큼 할인해서 더하고, 10년 뒤엔 경제 성장 속도로만 큰다고 보고 가치를 매겨요. <b>가정이 조금만 바뀌어도 값이 크게 달라져서</b> 범위(보수~낙관)로 보세요. 보수 = 성장 0.6배·이익률 0.8배, 낙관 = 성장 1.3배·이익률 1.15배.</div>`;
+  el.innerHTML = h;
+  bindChips(el, "dsc", v => { DCF.sc = v; renderDcf(sym); });
 }
