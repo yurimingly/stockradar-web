@@ -1451,6 +1451,27 @@ def do_fomc():
     print("fomc", len(meets), "rate", rate, "next", next((m["d"] for m in meets if m["ms"] > NOW * 1000), None))
     return res
 
+# ───────── 한국 기준금리(한국은행 금통위) 발표일 ─────────
+# 한국은행은 다음 해 일정을 10월쯤 발표함(2027년: 2026-10-29 의결). 발표는 보통 오전 10시 전후, 11시 총재 기자간담회.
+BOK = {"rate": 3.25, "asof": "2026-11-26",
+       "meetings": ["2026-08-27", "2026-10-22", "2026-11-26",
+                    "2027-01-14", "2027-02-25", "2027-04-09", "2027-05-27", "2027-07-15", "2027-08-26", "2027-10-15", "2027-11-25"],
+       "decisions": {"2026-08-27": 0.25, "2026-10-22": 0.0, "2026-11-26": 0.25}}   # 새 일정·결정이 나오면 여기만 고치면 됨
+def do_bok():
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    ks = day_moves("^KS11")
+    meets = []
+    for d in BOK["meetings"]:
+        at = dt.datetime.fromisoformat(d + "T10:00").replace(tzinfo=ZoneInfo("Asia/Seoul"))
+        m = {"d": d, "ms": int(at.timestamp() * 1000)}
+        if m["ms"] < NOW * 1000:
+            m["chg"] = BOK["decisions"].get(d); m["ks"] = ks.get(d)
+        meets.append(m)
+    res = {"at": int(NOW * 1000), "rate": BOK["rate"], "asof": BOK["asof"], "meetings": meets}
+    save(path("bok.json"), res)
+    return res
+
 def do_econ():
     old = load(path("econ.json"), {}) or {}
     full = stale("econ", 3 * 3600) or not old.get("ind") or old.get("v") != 5   # 일정은 매번(20분), FRED 기록은 3시간마다
@@ -1471,6 +1492,13 @@ def do_econ():
                 up.append({"t": "Federal Funds Rate", "ko": FF_KO["Federal Funds Rate"], "at": m["ms"], "imp": "High", "fc": "",
                            "pv": f"{r0.get('hi', 0):.2f}%" if r0.get("hi") else "", "act": "", "nq": FF_NQ["Federal Funds Rate"]})
     except Exception as e: print("fomc fail", e)
+    try:   # 한국 기준금리도 2주 안이면 일정·알림에 넣음
+        bk = do_bok()
+        for m in bk["meetings"]:
+            if NOW * 1000 - 3 * 86400_000 < m["ms"] < NOW * 1000 + 14 * 86400_000:
+                up.append({"t": "BOK Rate", "ko": "🇰🇷 한국 기준금리 결정 (금통위)", "at": m["ms"], "imp": "High", "fc": "",
+                           "pv": f"{bk['rate']:.2f}%", "act": (f"{bk['rate']:.2f}%" if m.get("chg") is not None else ""), "nq": ""})
+    except Exception as e: print("bok fail", e)
     up.sort(key=lambda x: x["at"])
     # 이미 발표된 건 Nasdaq 경제 캘린더에서 실제치 붙이기
     days = {}
