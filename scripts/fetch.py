@@ -1157,7 +1157,7 @@ def do_inst13f(us_syms):
 DCF_DIR = path("dcf")
 ERP = 0.045          # 주식 위험 프리미엄 (다모다란이 매달 발표하는 미국 내재 ERP 근처)
 KR_CRP = 0.007       # 한국 국가 위험 프리미엄 (다모다란 국가별 자료 근처)
-def dcf_run(rev, m0, m_t, g1, s2c, tax_e, tax_m, beta, rf, de, cash, debt, shares, minority=0.0):
+def dcf_run(rev, m0, m_t, g1, s2c, tax_e, tax_m, beta, rf, de, cash, debt, shares, minority=0.0, g_mid=None):
     erp = ERP
     coe = rf + beta * erp
     cod = (rf + 0.02) * (1 - tax_m)
@@ -1167,7 +1167,8 @@ def dcf_run(rev, m0, m_t, g1, s2c, tax_e, tax_m, beta, rf, de, cash, debt, share
     rows, pv, df = [], 0.0, 1.0
     r_prev = rev
     for y in range(1, 11):
-        g = g1 if y <= 5 else g1 - (g1 - g_t) * (y - 5) / 5
+        gm_ = g1 if g_mid is None else g_mid
+        g = g1 if y == 1 else gm_ if y <= 5 else gm_ - (gm_ - g_t) * (y - 5) / 5   # 1년차 = 내년 예상, 2~5년차 = 지속 가능한 성장, 6~10년차 = 무위험금리까지
         r = r_prev * (1 + g)
         m = m0 + (m_t - m0) * y / 10
         tax = tax_e + (tax_m - tax_e) * max(0, y - 5) / 5
@@ -1195,7 +1196,7 @@ def do_dcf(stocks, q):
         try: tnx = (S.get("https://query1.finance.yahoo.com/v8/finance/chart/%5ETNX?range=5d&interval=1d", timeout=15).json()["chart"]["result"][0]["meta"]["regularMarketPrice"])
         except Exception: tnx = 4.2
     rf_us = tnx / 100
-    todo = [s for s, st in stocks.items() if not st.get("etf") and not s.startswith("^") and stale("dcf:" + s, 24 * 3600)][:120]
+    todo = [s for s, st in stocks.items() if not st.get("etf") and not s.startswith("^") and stale("dcf2:" + s, 24 * 3600)][:150]
     def one(sym):
         try:
             r = get(f"https://query2.finance.yahoo.com/v10/finance/quoteSummary/{urllib.parse.quote(sym)}?modules=financialData,defaultKeyStatistics,summaryDetail,incomeStatementHistory,earningsTrend,price" + cq())
@@ -1208,7 +1209,7 @@ def do_dcf(stocks, q):
             if not rev or not shares or not px or m0 is None: return
             cash, debt = raw(fd, "totalCash") or 0, raw(fd, "totalDebt") or 0
             beta = raw(sd, "beta") or raw(ks, "beta") or 1.0
-            beta = min(max(beta, 0.6), 2.2)   # 극단값 다듬기
+            beta = min(max(beta, 0.7), 1.6)   # 다모다란은 업종 평균 베타(대개 0.7~1.6)를 써서 한 회사의 튀는 베타를 다듬음
             kr = is_kr(sym)
             rf = 0.03 + KR_CRP if kr else rf_us
             tax_m = 0.24 if kr else 0.25
@@ -1226,21 +1227,31 @@ def do_dcf(stocks, q):
             gm = raw(fd, "grossMargins") or 0.4
             # 목표 영업이익률: 지금 이익을 내면 지금과 매출총이익률의 40% 중 큰 쪽(최대 60%), 적자면 매출총이익률의 30%까지 회복 가정
             m_t = min(max(m0, gm * 0.4), 0.60) if m0 > 0 else max(gm * 0.3, 0.05)
+            # 경기를 타는 회사(반도체 등): 지금 이익률이 최근 4년 평균보다 30% 넘게 높으면 '꼭대기'일 수 있어 평균 쪽으로 되돌림 (다모다란의 정상화 이익률)
+            hist_m = [raw(x, "operatingIncome") / raw(x, "totalRevenue") for x in ish if raw(x, "totalRevenue") and raw(x, "operatingIncome") is not None]
+            avg_m = sum(hist_m) / len(hist_m) if len(hist_m) >= 3 else None
+            if avg_m is not None and avg_m > 0 and m0 > avg_m * 1.3: m_t = min(m_t, (m0 + avg_m) / 2)
             mcap = px * shares
             de = debt / (debt + mcap) if debt + mcap else 0
             ic = (raw(ks, "bookValue") or 0) * shares + debt - cash
             s2c = rev / ic if ic and ic > 0 else 1.5
             s2c = min(max(s2c, 0.8), 4.0)
             inp = {"rev": rev, "m0": m0, "mT": m_t, "g1": g1, "s2c": s2c, "taxE": tax_e, "taxM": tax_m, "beta": beta, "rf": rf, "de": de,
-                   "cash": cash, "debt": debt, "shares": shares, "px": px, "gSrc": "애널리스트 내년 매출 예상" if g_est is not None else "최근 매출 성장률", "erp": ERP, "kr": kr}
+                   "cash": cash, "debt": debt, "shares": shares, "px": px, "gSrc": "애널리스트 내년 매출 예상" if g_est is not None else "최근 매출 성장률", "erp": ERP, "kr": kr, "avgM": avg_m}
+            # 2~5년차 성장: 큰 회사일수록 빠르게 크기 어려움 (매출 규모별 상한) — 다모다란이 강조하는 '규모의 한계'
+            rev_usd = rev / ((q.get("KRW=X") or {}).get("price") or 1400) if kr else rev
+            cap_g = 0.30 if rev_usd < 5e9 else 0.22 if rev_usd < 30e9 else 0.15 if rev_usd < 150e9 else 0.10
+            g_mid = min(g1 if g1 <= 0.15 else 0.15 + (g1 - 0.15) * 0.5, cap_g)
+            inp["gMid"] = g_mid
             sc = {}
             for name, gm_, mm_ in (("bear", 0.6, 0.8), ("base", 1.0, 1.0), ("bull", 1.3, 1.15)):
                 g_ = g1 * gm_ if g1 > 0 else g1
-                out = dcf_run(rev, m0, min(m_t * mm_, 0.5), g_, s2c, tax_e, tax_m, beta, rf, de, cash, debt, shares)
-                sc[name] = {"value": out["value"], "g1": g_, "mT": min(m_t * mm_, 0.5), "up": (out["value"] / px - 1) * 100 if out["value"] else None,
+                gmid_ = g_mid * gm_ if g_mid > 0 else g_mid
+                out = dcf_run(rev, m0, min(m_t * mm_, 0.6), g_, s2c, tax_e, tax_m, beta, rf, de, cash, debt, shares, g_mid=gmid_)
+                sc[name] = {"value": out["value"], "g1": g_, "gMid": gmid_, "mT": min(m_t * mm_, 0.6), "up": (out["value"] / px - 1) * 100 if out["value"] else None,
                             "pvTV": out["pvTV"], "pv10": out["pv10"], "wacc": out["wacc0"], **({"rows": out["rows"]} if name == "base" else {})}
             save(os.path.join(DCF_DIR, fname(sym) + ".json"), {"at": int(NOW * 1000), "in": inp, "sc": sc})
-            mark("dcf:" + sym)
+            mark("dcf2:" + sym)
         except Exception as e: print("dcf fail", sym, e)
     with ThreadPoolExecutor(6) as ex: list(ex.map(one, todo))
     print("dcf", len(todo), "rf", rf_us)
