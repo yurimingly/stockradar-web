@@ -1260,6 +1260,80 @@ def do_dcf(stocks, q):
     with ThreadPoolExecutor(6) as ex: list(ex.map(one, todo))
     print("dcf", len(todo), "rf", rf_us)
 
+# ───────── 종목 하나 볼 때 핵심 4가지: 매출 추세 · 영업현금흐름 · 현금 보유 · (사업 방향은 앱에서 AI) ─────────
+FUND_DIR = path("fund2")
+FUND_TYPES = ["TotalRevenue", "OperatingIncome", "OperatingCashFlow", "FreeCashFlow", "CashCashEquivalentsAndShortTermInvestments", "TotalDebt", "NetIncome"]
+def fund_series(sym):
+    types = ",".join(p + t for p in ("annual", "quarterly") for t in FUND_TYPES)
+    r = get(f"https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{urllib.parse.quote(sym)}?symbol={urllib.parse.quote(sym)}&type={types}&period1=1420070400&period2={int(NOW)}")
+    if not r or r.status_code != 200: return None
+    out = {"a": {}, "q": {}}
+    for res in (r.json().get("timeseries") or {}).get("result") or []:
+        ty = ((res.get("meta") or {}).get("type") or [""])[0]
+        per = "a" if ty.startswith("annual") else "q"; k = ty.replace("annual", "").replace("quarterly", "")
+        for v in res.get(ty) or []:
+            if v and v.get("asOfDate") and (v.get("reportedValue") or {}).get("raw") is not None:
+                out[per].setdefault(v["asOfDate"], {})[k] = v["reportedValue"]["raw"]
+    return out
+
+def fund_verdicts(a, q):
+    """숫자 → 한 줄 판정 (초보도 보기 쉽게)"""
+    A = sorted(a.items()); Q = sorted(q.items())
+    rev = [(d, v["TotalRevenue"]) for d, v in A if v.get("TotalRevenue")]
+    qrev = [(d, v["TotalRevenue"]) for d, v in Q if v.get("TotalRevenue")]
+    res = {}
+    # 매출 추세
+    if len(rev) >= 2:
+        yoy = rev[-1][1] / rev[-2][1] - 1
+        n = min(3, len(rev) - 1); cagr = (rev[-1][1] / rev[-1 - n][1]) ** (1 / n) - 1 if rev[-1 - n][1] > 0 else None
+        ups = sum(1 for i in range(1, len(rev)) if rev[i][1] > rev[i - 1][1])
+        qy = [(qrev[i][1] / qrev[i - 4][1] - 1) for i in range(4, len(qrev)) if qrev[i - 4][1] > 0]
+        trend = "가속" if len(qy) >= 2 and qy[-1] > qy[-2] + 0.03 else "둔화" if len(qy) >= 2 and qy[-1] < qy[-2] - 0.03 else "비슷"
+        v = "good" if yoy > 0.1 and ups >= len(rev) - 2 else "bad" if yoy < 0 else "mid"
+        res["rev"] = {"v": v, "yoy": yoy, "cagr": cagr, "n": n, "ups": ups, "years": len(rev) - 1, "qYoy": qy[-1] if qy else None, "trend": trend if qy else None}
+    # 영업현금흐름
+    ocf = [(d, v["OperatingCashFlow"]) for d, v in A if v.get("OperatingCashFlow") is not None]
+    qocf = [v["OperatingCashFlow"] for d, v in Q if v.get("OperatingCashFlow") is not None]
+    ttm = sum(qocf[-4:]) if len(qocf) >= 4 else (ocf[-1][1] if ocf else None)
+    if ocf or ttm is not None:
+        pos = sum(1 for _, x in ocf if x > 0)
+        nis = [v.get("NetIncome") for d, v in A if v.get("NetIncome") is not None]
+        qual = (ocf[-1][1] / nis[-1]) if ocf and nis and nis[-1] and nis[-1] > 0 else None
+        v = "good" if ttm and ttm > 0 and pos == len(ocf) else "bad" if ttm is not None and ttm < 0 else "mid"
+        res["ocf"] = {"v": v, "ttm": ttm, "pos": pos, "years": len(ocf), "qual": qual}
+    # 현금 보유
+    lastQ = next((v for d, v in reversed(Q) if v.get("CashCashEquivalentsAndShortTermInvestments") is not None), None) or next((v for d, v in reversed(A) if v.get("CashCashEquivalentsAndShortTermInvestments") is not None), None)
+    if lastQ:
+        cash = lastQ.get("CashCashEquivalentsAndShortTermInvestments"); debt = lastQ.get("TotalDebt") or 0
+        burn = -ttm if ttm is not None and ttm < 0 else None
+        fcf_q = [v.get("FreeCashFlow") for d, v in Q if v.get("FreeCashFlow") is not None]
+        fcf_ttm = sum(fcf_q[-4:]) if len(fcf_q) >= 4 else None
+        if fcf_ttm is not None and fcf_ttm < 0: burn = max(burn or 0, -fcf_ttm)
+        runway = cash / burn * 12 if burn else None
+        v = "good" if cash >= debt and not burn else "bad" if runway is not None and runway < 18 else "mid"
+        res["cash"] = {"v": v, "cash": cash, "debt": debt, "net": cash - debt, "burn": burn, "runway": runway}
+    return res
+
+def do_fund2(stocks):
+    os.makedirs(FUND_DIR, exist_ok=True)
+    todo = [s for s, st in stocks.items() if not st.get("etf") and not s.startswith("^") and stale("fd2:" + s, 3 * 86400)][:150]
+    def one(sym):
+        try:
+            f = fund_series(sym)
+            if not f: return
+            # 매출은 백테스트용으로 받아 둔 10년치(SEC)로 앞쪽을 채움
+            bf = (load(os.path.join(BT_DIR, fname(sym) + ".json"), {}) or {}).get("f") or {}
+            for k, v in bf.items():
+                d = time.strftime("%Y-%m-%d", time.gmtime(int(k)))
+                if v.get("TotalRevenue") and not any(abs(int(time.mktime(time.strptime(x, "%Y-%m-%d"))) - int(k)) < 40 * 86400 for x in f["a"]):
+                    f["a"][d] = {kk: vv for kk, vv in v.items() if kk in ("TotalRevenue", "OperatingIncome", "FreeCashFlow")}
+            a = dict(sorted(f["a"].items())[-10:]); q = dict(sorted(f["q"].items())[-8:])
+            save(os.path.join(FUND_DIR, fname(sym) + ".json"), {"at": int(NOW * 1000), "a": a, "q": q, "verdict": fund_verdicts(a, q)})
+            mark("fd2:" + sym)
+        except Exception as e: print("fund2 fail", sym, e)
+    with ThreadPoolExecutor(6) as ex: list(ex.map(one, todo))
+    print("fund2", len(todo))
+
 def do_signals(stocks, q):
     """내 목록 + S&P 500 전 종목의 신호를 계산해서 signals.json 으로 (앱·웹앱의 '매수 신호 많은 종목' 화면용)"""
     sp = load(path("sp500.json"), {}) or {}
@@ -2065,6 +2139,8 @@ def main():
     except Exception as e: print("flows fail", e)
     try: do_inst13f([s for s, st in stocks.items() if not st.get("etf") and not is_kr(s) and not s.startswith("^")])
     except Exception as e: print("13f fail", e)
+    try: do_fund2(stocks)
+    except Exception as e: print("fund2 fail", e)
     try: do_dcf(stocks, q)
     except Exception as e: print("dcf fail", e)
     try: do_signals(stocks, q)
