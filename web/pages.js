@@ -703,6 +703,7 @@ async function renderDetail(sym) {
     <div class="card" style="margin-top:10px"><div id="cInfo" class="sub" style="min-height:18px">차트를 손가락으로 밀면 그날 가격이 나와요</div><canvas class="chart" id="cv"></canvas>
       <div class="ranges">${RANGES2.map((r, i) => `<button data-r="${i}">${r[0]}</button>`).join("")}</div></div>
     <div class="card" id="dToday"></div>
+    ${st.etf ? "" : `<div class="sec">🔍 이 회사 핵심 4가지</div><div class="card" id="dCore"><div class="spin">불러오는 중…</div></div>`}
     <div class="sec">🚦 매수 타이밍 신호</div><div class="card" id="dSig"><div class="spin">계산 중…</div></div>
     ${st.etf ? "" : `<div class="sec">🏦 누가 사고 있나 (수급)</div><div class="card" id="dFlow"><div class="spin">불러오는 중…</div></div>`}
     ${st.desc || st.pts?.length ? `<div class="sec">📌 핵심 포인트</div><div class="card">${st.desc ? `<div class="b" style="margin-bottom:6px;font-size:15px">${esc(st.desc)}</div>` : ""}${(st.pts || []).map(p => `<div style="margin-top:3px;font-size:14px;line-height:1.45">• ${esc(p)}</div>`).join("")}</div>` : ""}
@@ -738,7 +739,7 @@ async function renderDetail(sym) {
     $("#dSecs").querySelectorAll("[data-addto]").forEach(b => b.onclick = () => { const s = S.sectors[+b.dataset.addto]; s.stocks.push({ t: sym, ko: st.ko, desc: st.desc || "", pts: st.pts || [], etf: !!st.etf }); S.deleted.delete(s.name + ":" + sym); S.save(); toast(s.name + "에 담았어요"); drawSecs(); });
   };
   drawSecs();
-  if (!st.etf) { renderFlow(sym, kr); renderDcf(sym); }
+  if (!st.etf) { renderCore(sym, st.ko); renderFlow(sym, kr); renderDcf(sym); }
 
   // 시세
   const qq = (await Y.quotes([sym]))[sym]; if (qq) Q[sym] = { ...Q[sym], ...qq };
@@ -1849,4 +1850,66 @@ async function renderDcf(sym) {
   h += `<div class="sub" style="margin-top:8px;line-height:1.5">다모다란(NYU 교수) 기본 모델: 앞으로 10년 동안 회사가 벌 현금(세후 영업이익 − 재투자)을 위험만큼 할인해서 더하고, 10년 뒤엔 경제 성장 속도로만 큰다고 보고 가치를 매겨요. <b>가정이 조금만 바뀌어도 값이 크게 달라져서</b> 범위(보수~낙관)로 보세요. 보수 = 성장 0.6배·이익률 0.8배, 낙관 = 성장 1.3배·이익률 1.15배. 큰 회사일수록 빨리 크기 어려워서 2~5년 성장률에 규모별 상한을 둬요.</div>`;
   el.innerHTML = h;
   bindChips(el, "dsc", v => { DCF.sc = v; renderDcf(sym); });
+}
+
+const isKR = s => /\.(KS|KQ)$/.test(s);
+// ───────────── 🔍 이 회사 핵심 4가지: 매출 추세 · 영업현금흐름 · 현금 보유 · 사업 방향 ─────────────
+function bigNum(v, kr) {
+  if (v == null) return "—";
+  const a = Math.abs(v), u = kr ? [[1e12, "조"], [1e8, "억"]] : [[1e12, "T"], [1e9, "B"], [1e6, "M"]];
+  for (const [d, l] of u) if (a >= d) return (v / d).toFixed(a / d >= 100 ? 0 : 1) + l;
+  return Math.round(v).toLocaleString();
+}
+function valBars(pts, kr) {   // [[라벨, 값]] 막대 (음수는 빨강, 아래로)
+  pts = pts.filter(p => p[1] != null); if (pts.length < 2) return "";
+  const mx = Math.max(...pts.map(p => Math.abs(p[1])), 1), hasNeg = pts.some(p => p[1] < 0), w = 320, h = 110, base = hasNeg ? h / 2 + 4 : h - 18, bw = w / pts.length;
+  return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:118px;margin-top:6px">${pts.map(([l, v], i) => {
+    const bh = Math.max(2, Math.abs(v) / mx * (hasNeg ? h / 2 - 22 : h - 40)), x = i * bw + bw * 0.15, y = v >= 0 ? base - bh : base;
+    return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${(bw * 0.7).toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="${v >= 0 ? "var(--accent)" : "var(--red)"}"/>
+      <text x="${(x + bw * 0.35).toFixed(1)}" y="${(v >= 0 ? y - 3 : y + bh + 10).toFixed(1)}" font-size="8.5" fill="var(--text)" text-anchor="middle">${bigNum(v, kr)}</text>
+      <text x="${(x + bw * 0.35).toFixed(1)}" y="${h - 3}" font-size="8.5" fill="var(--sub)" text-anchor="middle">${l}</text>`; }).join("")}</svg>`;
+}
+const VB = { good: ["🟢 좋음", "var(--green)"], mid: ["🟡 보통", AMB], bad: ["🔴 주의", "var(--red)"] };
+async function renderCore(sym, ko) {
+  const el = $("#dCore"); if (!el) return;
+  const f = await data(`fund2/${fname(sym)}.json`, 3600_000), kr = isKR(sym);
+  const P = v => v == null ? "—" : (v >= 0 ? "+" : "") + (v * 100).toFixed(0) + "%";
+  const badge = v => `<span class="badge" style="background:${VB[v][1]};font-size:11px;padding:2px 7px">${VB[v][0]}</span>`;
+  let h = "";
+  if (!f?.verdict) h += `<div class="sub">재무 자료를 모으는 중이에요. 내 목록 종목은 몇 시간 안에 채워져요.</div>`;
+  else {
+    const V = f.verdict, A = Object.entries(f.a || {}).sort(), Q = Object.entries(f.q || {}).sort(), yl = d => "'" + d.slice(2, 4);
+    if (V.rev) { const r = V.rev;
+      h += `<div class="between"><b>📈 매출 추세</b>${badge(r.v)}</div><div class="small" style="margin-top:3px;line-height:1.5">최근 1년 <b class="${cls(r.yoy)}">${P(r.yoy)}</b> · ${r.n}년 연평균 ${P(r.cagr)} · ${r.years}년 중 ${r.ups}년 늘었어요${r.qYoy != null ? ` · 최근 분기 ${P(r.qYoy)} (전년 같은 분기 대비, ${r.trend === "가속" ? "<b class='g'>빨라지는 중</b>" : r.trend === "둔화" ? "<b class='r'>느려지는 중</b>" : "비슷"})` : ""}</div>` +
+        valBars(A.filter(([, v]) => v.TotalRevenue).map(([d, v]) => [yl(d), v.TotalRevenue]), kr); }
+    if (V.ocf) { const o = V.ocf;
+      h += `<div class="between" style="margin-top:12px"><b>💵 영업현금흐름</b>${badge(o.v)}</div><div class="small" style="margin-top:3px;line-height:1.5">최근 4분기 합계 <b class="${cls(o.ttm)}">${bigNum(o.ttm, kr)}</b> · ${o.years}년 중 ${o.pos}년 플러스${o.qual != null ? ` · 순이익 대비 ${o.qual.toFixed(1)}배 ${o.qual >= 1 ? "(이익이 진짜 현금으로 들어와요)" : "(이익보다 현금이 적게 들어와요)"}` : ""}</div>` +
+        valBars(A.filter(([, v]) => v.OperatingCashFlow != null).map(([d, v]) => [yl(d), v.OperatingCashFlow]), kr); }
+    if (V.cash) { const c = V.cash;
+      h += `<div class="between" style="margin-top:12px"><b>🏦 현금 보유</b>${badge(c.v)}</div>
+        <div class="row" style="gap:6px;margin-top:6px">${[["현금", bigNum(c.cash, kr)], ["부채", bigNum(c.debt, kr)], ["순현금", bigNum(c.net, kr)]].map(([l, v]) => `<div style="flex:1;background:var(--card2);border-radius:10px;padding:8px;text-align:center"><div class="sub">${l}</div><b>${v}</b></div>`).join("")}</div>
+        <div class="small" style="margin-top:5px">${c.burn ? `현금이 1년에 약 ${bigNum(c.burn, kr)}씩 줄어요 → 지금 현금으로 <b class="${c.runway < 18 ? "r" : ""}">약 ${Math.round(c.runway)}개월</b> 버틸 수 있어요${c.runway < 18 ? " (증자·대출 가능성)" : ""}` : c.net >= 0 ? "빚보다 현금이 많아요. 돈 걱정은 적은 회사예요." : "현금보다 빚이 많지만, 영업으로 현금을 벌고 있어요."}</div>`; }
+  }
+  h += `<div style="margin-top:12px"><b>🧭 사업 방향</b></div><div id="dDir" class="small" style="margin-top:4px"><div class="spin">AI가 정리하는 중…</div></div>`;
+  el.innerHTML = h;
+  renderDirection(sym, ko, f);
+}
+async function renderDirection(sym, ko, f, force) {
+  const el = $("#dDir"); if (!el) return;
+  const ck = "dir:" + sym, cached = LS.get(ck, null);
+  const show = d => { el.innerHTML = `<div style="line-height:1.55"><b>${esc(d.oneLine)}</b></div>
+      ${d.now?.length ? `<div class="sub" style="margin-top:6px">지금 돈 버는 곳</div>${d.now.map(x => `<div>• ${esc(x)}</div>`).join("")}` : ""}
+      ${d.next?.length ? `<div class="sub" style="margin-top:6px">앞으로 미는 방향 (새 사업·투자)</div>${d.next.map(x => `<div>• ${esc(x)}</div>`).join("")}` : ""}
+      ${d.risk?.length ? `<div class="sub" style="margin-top:6px">걸리는 점</div>${d.risk.map(x => `<div>• ${esc(x)}</div>`).join("")}` : ""}
+      <div class="sub" style="margin-top:6px">AI 정리 · ${new Date(d.at).toLocaleDateString("ko-KR")} 기준 · <a href="#" id="dirRe" class="ac">다시 정리</a></div>`;
+    $("#dirRe").onclick = e => { e.preventDefault(); renderDirection(sym, ko, f, true); }; };
+  if (cached && !force && Date.now() - cached.at < 7 * 86400_000) return show(cached);
+  if (!LS.get("gemFree", "")) { el.innerHTML = `무료 Gemini 키를 넣으면 회사 소개·최근 실적을 읽고 한국어로 '지금 돈 버는 곳 · 앞으로 미는 방향 · 걸리는 점'을 정리해 줘요. <a class="ac" href="#/settings">키 넣기 →</a>`; return; }
+  el.innerHTML = `<div class="spin">AI가 정리하는 중…</div>`;
+  const sm = await getSummary(sym), nf = await data(`n/${fname(sym)}.json`, 600_000), news = [...(nf?.ko || []), ...(nf?.en || [])].slice(0, 10).map(n => "- " + (n.title || n.t || "")).join("\n");
+  const nums = f?.verdict ? `매출 최근 1년 ${(f.verdict.rev?.yoy * 100 || 0).toFixed(0)}%, 영업현금흐름(최근 4분기) ${bigNum(f.verdict.ocf?.ttm, isKR(sym))}, 순현금 ${bigNum(f.verdict.cash?.net, isKR(sym))}` : "";
+  const out = await geminiJson(`너는 초보 투자자에게 설명하는 애널리스트야. 아래 회사의 '사업 방향'을 한국어로 쉽게 정리해. 과장 없이 사실 위주로, 모르면 쓰지 마.\n회사: ${ko} (${sym})\n회사 소개: ${(sm?.about || "").slice(0, 2000)}\n최근 숫자: ${nums}\n최근 뉴스 제목:\n${news}\n\noneLine: 이 회사가 지금 어디로 가고 있는지 한 문장 (40자 안팎)\nnow: 지금 주로 돈 버는 사업 2~3개 (짧게)\nnext: 새로 키우는 사업·큰 투자·전략 변화 2~3개\nrisk: 이 방향에서 걸리는 점 1~2개`,
+    { type: "OBJECT", properties: { oneLine: { type: "STRING" }, now: { type: "ARRAY", items: { type: "STRING" } }, next: { type: "ARRAY", items: { type: "STRING" } }, risk: { type: "ARRAY", items: { type: "STRING" } } }, required: ["oneLine", "now", "next", "risk"] }, 0.2);
+  if (!out) { el.innerHTML = cached ? "" : `AI 정리를 못 했어요 (무료 한도를 다 썼거나 키 문제). 내일 다시 시도해 주세요.`; if (cached) show(cached); return; }
+  const d = { ...out, at: Date.now() }; LS.set(ck, d); show(d);
 }
