@@ -519,7 +519,7 @@ function spark(sp, color) {
   const pts = sp.map((v, i) => `${(i / (sp.length - 1) * W).toFixed(1)},${(2 + (1 - (v - lo) / (hi - lo || 1)) * (Hh - 4)).toFixed(1)}`).join(" ");
   return `<svg class="spark" viewBox="0 0 ${W} ${Hh}"><polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.6"/></svg>`;
 }
-function homeRow(st, secName, badge, badgeColor, badge2) {
+function homeRow(st, secName, badge, badgeColor, badge2, rank) {
   const q = Q[st.t];
   if (!badge && H.tab !== -3) {
     if (H.sort === 3) { const c = capUsd(st.t); if (c) [badge, badgeColor] = ["시총 " + bigUsd(c) + (isKr(st.t) && q?.cap ? ` (${krwBig(q.cap)})` : ""), "var(--accent)"]; }
@@ -529,7 +529,7 @@ function homeRow(st, secName, badge, badgeColor, badge2) {
   }
   const sp = shownPct(q || {}), mp = monthPct(q), ex = extLine(q);
   return `<div class="srow" data-sym="${esc(st.t)}">
-    <div class="grow" style="min-width:0"><div class="nm">${esc(st.t)}${S.favs.has(st.t) ? " ★" : ""}${st.etf ? ` <span class="etfTag">ETF</span>` : ""}</div><div class="tk">${esc(st.ko)}${indOf(st.t) ? " · " + esc(indOf(st.t)) : ""}${secName ? " · " + esc(secName) : ""}</div>
+    <div class="grow" style="min-width:0"><div class="nm">${rank ? `<span class="rk">${rank}</span>` : ""}${esc(st.t)}${S.favs.has(st.t) ? " ★" : ""}${st.etf ? ` <span class="etfTag">ETF</span>` : ""}</div><div class="tk">${esc(st.ko)}${indOf(st.t) ? " · " + esc(indOf(st.t)) : ""}${secName ? " · " + esc(secName) : ""}</div>
       ${badge ? `<div class="small b ell" style="color:${badgeColor};margin-top:2px">${esc(badge)}</div>` : ""}${badge2 ? `<div class="sub ell2" style="margin-top:2px">${esc(badge2)}</div>` : ""}</div>
     ${spark(q?.sp, mp == null ? "#8B8FA3" : mp >= 0 ? "#22C55E" : "#EF4444")}
     <div style="width:92px;text-align:right;flex:none"><div class="b">${q ? money(q.price, st.t) : "—"}</div>
@@ -556,7 +556,9 @@ function renderHome(quotesOnly, force) {
     const kr = items.filter(([st]) => isKr(st.t)), us = items.filter(([st]) => !isKr(st.t));
     const group = (title, list) => { const p = list.map(([st]) => Q[st.t]).filter(Boolean).map(shownPct);
       return `<div class="flag">${title} ${list.length}${p.length ? " · 평균 " + pct(p.reduce((a, b) => a + b, 0) / p.length) : ""}</div>` + list.map(([st, s]) => homeRow(st, s)).join(""); };
-    html += kr.length && us.length ? group("🇺🇸 미국", us) + group("🇰🇷 한국", kr) : items.map(([st, s]) => homeRow(st, s)).join("");
+    // 순위 정렬(시가총액·상승률 등)이면 미국·한국 섞어서 한 줄로 순위 매김
+    html += H.sort !== 0 ? items.map(([st, s], i) => homeRow(st, s, undefined, undefined, undefined, i + 1)).join("")
+      : kr.length && us.length ? group("🇺🇸 미국", us) + group("🇰🇷 한국", kr) : items.map(([st, s]) => homeRow(st, s)).join("");
     html += `<button class="btn ghost" id="addBtnHome" style="margin-top:6px;color:var(--accent)">＋ 종목 추가${H.tab >= 0 ? "" : " (섹터 자동 분류)"}</button>`;
   }
   html += `<div class="sub" style="text-align:center;margin-top:16px">${Q._at ? "시세 기준: " + ago(Q._at) + " (약 20분마다 갱신)<br>" : ""}시세·지표는 Yahoo Finance 기준이며 지연될 수 있어요.<br>투자 권유가 아닌 정보 모음입니다. 투자 판단은 본인 책임이에요.</div>`;
