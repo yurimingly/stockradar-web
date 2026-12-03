@@ -555,10 +555,10 @@ function renderHome(quotesOnly, force) {
     if (H.tab === -2 && !items.length) html += `<div class="sub" style="text-align:center;padding:50px 16px;font-size:14px">관심 종목이 아직 없어요.<br><br>종목을 길게 누르거나, 상세 화면의 ☆를 눌러 추가하세요.</div>`;
     const kr = items.filter(([st]) => isKr(st.t)), us = items.filter(([st]) => !isKr(st.t));
     const group = (title, list) => { const p = list.map(([st]) => Q[st.t]).filter(Boolean).map(shownPct);
-      return `<div class="flag">${title} ${list.length}${p.length ? " · 평균 " + pct(p.reduce((a, b) => a + b, 0) / p.length) : ""}</div>` + list.map(([st, s]) => homeRow(st, s)).join(""); };
-    // 순위 정렬(시가총액·상승률 등)이면 미국·한국 섞어서 한 줄로 순위 매김
-    html += H.sort !== 0 ? items.map(([st, s], i) => homeRow(st, s, undefined, undefined, undefined, i + 1)).join("")
-      : kr.length && us.length ? group("🇺🇸 미국", us) + group("🇰🇷 한국", kr) : items.map(([st, s]) => homeRow(st, s)).join("");
+      return `<div class="flag">${title} ${list.length}${p.length ? " · 평균 " + pct(p.reduce((a, b) => a + b, 0) / p.length) : ""}</div>` + rows(list); };
+    // 미국·한국은 나눠서, 각 묶음 안에서는 고른 정렬 순서대로 순위 번호
+    const rows = list => list.map(([st, s], i) => homeRow(st, s, undefined, undefined, undefined, H.sort !== 0 ? i + 1 : 0)).join("");
+    html += kr.length && us.length ? group("🇺🇸 미국", us) + group("🇰🇷 한국", kr) : rows(items);
     html += `<button class="btn ghost" id="addBtnHome" style="margin-top:6px;color:var(--accent)">＋ 종목 추가${H.tab >= 0 ? "" : " (섹터 자동 분류)"}</button>`;
   }
   html += `<div class="sub" style="text-align:center;margin-top:16px">${Q._at ? "시세 기준: " + ago(Q._at) + " (약 20분마다 갱신)<br>" : ""}시세·지표는 Yahoo Finance 기준이며 지연될 수 있어요.<br>투자 권유가 아닌 정보 모음입니다. 투자 판단은 본인 책임이에요.</div>`;
