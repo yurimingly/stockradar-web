@@ -1289,7 +1289,8 @@ def fund_verdicts(a, q):
         ups = sum(1 for i in range(1, len(rev)) if rev[i][1] > rev[i - 1][1])
         qy = [(qrev[i][1] / qrev[i - 4][1] - 1) for i in range(4, len(qrev)) if qrev[i - 4][1] > 0]
         trend = "가속" if len(qy) >= 2 and qy[-1] > qy[-2] + 0.03 else "둔화" if len(qy) >= 2 and qy[-1] < qy[-2] - 0.03 else "비슷"
-        v = "good" if yoy > 0.1 and ups >= len(rev) - 2 else "bad" if yoy < 0 else "mid"
+        q_last = qy[-1] if qy else None
+        v = "bad" if yoy < 0 or (q_last is not None and q_last < -0.1) else "good" if yoy > 0.1 and ups >= len(rev) - 2 and (q_last is None or q_last > 0) else "mid"
         res["rev"] = {"v": v, "yoy": yoy, "cagr": cagr, "n": n, "ups": ups, "years": len(rev) - 1, "qYoy": qy[-1] if qy else None, "trend": trend if qy else None}
     # 영업현금흐름
     ocf = [(d, v["OperatingCashFlow"]) for d, v in A if v.get("OperatingCashFlow") is not None]
@@ -1316,7 +1317,7 @@ def fund_verdicts(a, q):
 
 def do_fund2(stocks):
     os.makedirs(FUND_DIR, exist_ok=True)
-    todo = [s for s, st in stocks.items() if not st.get("etf") and not s.startswith("^") and stale("fd2:" + s, 3 * 86400)][:150]
+    todo = [s for s, st in stocks.items() if not st.get("etf") and not s.startswith("^") and stale("fd3:" + s, 3 * 86400)][:150]
     def one(sym):
         try:
             f = fund_series(sym)
@@ -1329,7 +1330,7 @@ def do_fund2(stocks):
                     f["a"][d] = {kk: vv for kk, vv in v.items() if kk in ("TotalRevenue", "OperatingIncome", "FreeCashFlow")}
             a = dict(sorted(f["a"].items())[-10:]); q = dict(sorted(f["q"].items())[-8:])
             save(os.path.join(FUND_DIR, fname(sym) + ".json"), {"at": int(NOW * 1000), "a": a, "q": q, "verdict": fund_verdicts(a, q)})
-            mark("fd2:" + sym)
+            mark("fd3:" + sym)
         except Exception as e: print("fund2 fail", sym, e)
     with ThreadPoolExecutor(6) as ex: list(ex.map(one, todo))
     print("fund2", len(todo))
