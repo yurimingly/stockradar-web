@@ -659,6 +659,19 @@ const MARKETS = [["^GSPC", "🇺🇸 S&P 500", "S&P 500", true], ["^IXIC", "🇺
 async function renderSignals() {
   setHeader("🚦 매수 타이밍 신호", true);
   const [sym, , label, us] = MARKETS[sigMarket];
+  // 시장 신호는 5가지로 정리: ① 공포 심리지수 ② VIX ③ RSI(일봉·주봉) ④ MDD ⑤ 200일/200주 이동평균선
+  function sigFive(list) {
+    const by = k => list.find(x => x.name.startsWith(k)), pick = (...xs) => { xs = xs.filter(Boolean); if (!xs.length) return 0; const mx = Math.max(...xs.map(x => x.state)); return mx > 0 ? mx : Math.min(...xs.map(x => x.state)); };
+    const out = [], fg = by("공포·탐욕"), vix = by("VIX"), rd = by("RSI 일봉"), rw = by("RSI 주봉"), mdd = by("MDD"), m200 = by("200일"), w200 = by("200주");
+    if (fg) out.push({ ...fg, name: "공포 심리지수 (Fear & Greed Index)" + (fg.name.includes("추정") ? " · 자체 추정" : ""), rule: "20 미만 극단적 공포 구간", note: fg.note });
+    if (vix) out.push({ ...vix, rule: "30 이상 시장 패닉 상태" });
+    if (rd || rw) out.push({ name: "RSI (상대강도지수)", value: [rd && "일봉 " + rd.value, rw && "주봉 " + rw.value].filter(Boolean).join(" · "), state: pick(rd, rw),
+      rule: "30 이하 과매도 구간 (주봉은 35 이하면 중기 저점)", note: "일봉은 단기, 주봉은 중기 흐름이에요. 둘 중 하나라도 과매도면 반등 가능성이 통계적으로 높은 구간이에요." });
+    if (mdd) out.push({ ...mdd, rule: "S&P 500 -14%(평균) 이하 진입 시 매수 시작 · -20%~-30% 구간에서 비중 대폭 확대" });
+    if (m200 || w200) out.push({ name: "200일 / 200주 이동평균선", value: [m200 && "200일 " + m200.value, w200 && "200주 " + w200.value].filter(Boolean).join(" · "), state: pick(m200, w200),
+      rule: "장기 추세 대비 이탈 여부 확인", note: "200일선(약 1년)을 5% 넘게 밑돌면 기회, 200주선(약 4년)에 닿거나 밑돌면 역사적 바닥권 (2008·2020·2022 하락장의 바닥)." });
+    return out;
+  }
   $("#app").innerHTML = `<div class="chips">${MARKETS.map((m, i) => `<button class="chip ${i === sigMarket ? "on" : ""}" data-m="${i}">${m[1]}</button>`).join("")}</div>
     <a class="card row" href="#/screener" style="text-decoration:none;margin-top:8px;padding:12px 14px"><span style="font-size:20px">🟢</span><div class="grow"><b class="ac">매수 신호 많은 종목 보기</b><div class="sub">내 종목·S&P 500 중 초록(매수 구간)이 여러 개 켜진 종목</div></div><b class="muted">›</b></a>
     <div id="sigMain" style="margin-top:8px"><div class="spin">지표 불러오는 중…</div></div><div id="sigHist"></div>`;
@@ -674,9 +687,10 @@ async function renderSignals() {
     else list.push({ name: "공포·탐욕 지수", value: "계산 중…", state: 0, rule: "20 미만 극단적 공포 구간", note: "CNN 값을 못 받아 자체 추정치를 계산하고 있어요 (아래 히스토리 로딩 후 표시)." });
     if (vix) list.push({ name: "VIX (변동성 지수)", value: vix.price.toFixed(1), state: vix.price >= 30 ? 2 : vix.price >= 20 ? 1 : 0, rule: "30 이상 시장 패닉 상태", note: "S&P500 옵션으로 계산한 앞으로 30일 공포 정도. 평소 12~20, 30 넘으면 패닉, 40 넘으면 코로나·금융위기급." });
     list.push(...Sig.price(d, w, true, sym));
+    const five = sigFive(list);
     const bands = [["0~25", "극단적 공포 · 적극 매수 고려", 2], ["25~45", "공포 · 분할 매수", 1], ["45~55", "중립 · 관망", 0], ["55~75", "탐욕 · 관망·분할 매도 검토", -1], ["75~100", "극단적 탐욕 · 분할 매도", -1]];
     const bi = fgv == null ? -1 : fgv < 25 ? 0 : fgv < 45 ? 1 : fgv < 55 ? 2 : fgv < 75 ? 3 : 4;
-    $("#sigMain").innerHTML = `<div class="card"><div class="b" style="font-size:16px;margin-bottom:4px">${label} ${d ? fmt(d.price) : ""}</div>${sigSummary(list)}${list.map(sigRow).join("")}</div>` +
+    $("#sigMain").innerHTML = `<div class="card"><div class="b" style="font-size:16px;margin-bottom:4px">${label} ${d ? fmt(d.price) : ""}</div>${sigSummary(five)}${five.map(sigRow).join("")}</div>` +
       (fg?.parts?.some(p => p.score != null) ? `<div class="card"><div class="b ac">😱 공포·탐욕 지수는 이 7가지로 만들어져요</div><div class="sub">각 0(극단적 공포) ~ 100(극단적 탐욕) · 7개 평균이 위 점수</div>` +
         fg.parts.map(p => { const s = p.score == null ? 0 : p.score < 25 ? 2 : p.score < 45 ? 1 : p.score >= 75 ? -1 : 0;
           return `<div style="padding:8px 0"><div class="between"><span class="b small">${p.name}</span><span class="b small" style="color:${sigColor(s)}">${p.score == null ? "—" : Math.round(p.score)} ${Sig.fgKo(p.rating)}</span></div><div class="bar"><div style="width:${p.score ?? 50}%;background:${s ? sigColor(s) : "var(--accent)"}"></div></div><div class="sub" style="margin-top:3px">${p.desc}</div></div>`; }).join("") + `<div class="between sub"><span>공포</span><span>탐욕</span></div></div>` : "") +
