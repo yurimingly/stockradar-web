@@ -1398,7 +1398,7 @@ FILL = {  # 섹터: ([미국 테마 ETF], [네이버 테마 이름에 들어간 
     "화장품·뷰티": ([], ["화장품"], r"cosmetic|beauty|personal products"),
     "고배당": (["SCHD", "VYM", "HDV"], [], r""),
 }
-FILL_VER = 5
+FILL_VER = 6
 FILL_TARGET, FILL_MAX_ADD = 15, 8          # 섹터당 15개까지 채우되, 한 번에 최대 8개
 US_MIN_CAP, KR_MIN_CAP_KRW = 2e9, 3e11      # 미국 20억 달러 · 한국 3,000억 원 이상만
 
@@ -1407,6 +1407,18 @@ def etf_top(sym):
     try: hs = r.json()["quoteSummary"]["result"][0]["topHoldings"]["holdings"]
     except Exception: return []
     return [(h.get("symbol") or "").replace(".", "-") for h in hs if h.get("symbol") and re.fullmatch(r"[A-Z]{1,5}(\.[A-Z])?", h.get("symbol") or "")]
+
+# 이름 검색으로도 후보를 찾음 — 새로 상장해서 아직 테마 ETF에 안 들어간 종목(예: 퀀티뉴엄 QNT)까지
+FILL_SEARCH = {"양자컴퓨팅": ["quantum computing", "quantum computer", "quantum"], "사이버보안": ["cybersecurity"],
+               "우주항공": ["space technology", "satellite"], "로봇·자율주행": ["robotics", "humanoid robot"],
+               "원자력·전력": ["nuclear", "small modular reactor"], "AI 인프라·데이터센터": ["data center"],
+               "핀테크·디지털자산": ["stablecoin", "crypto exchange"], "방산·드론": ["drone", "defense"]}
+
+def ysearch(q):
+    r = get("https://query2.finance.yahoo.com/v1/finance/search?" + urllib.parse.urlencode({"q": q, "quotesCount": 25, "newsCount": 0}))
+    try: qs = r.json().get("quotes") or []
+    except Exception: qs = []
+    return [x["symbol"] for x in qs if x.get("quoteType") == "EQUITY" and re.fullmatch(r"[A-Z]{1,5}(-[A-Z])?", x.get("symbol") or "")]
 
 PROFILE = {}
 def fits(sym, pattern):
@@ -1472,6 +1484,9 @@ def do_fill(catalog):
         for e in etfs:
             for t in etf_top(e):
                 if t not in have: cand.setdefault(t, {"t": t, "src": f"{e} 보유 상위"})
+        for q_ in FILL_SEARCH.get(sec_name, []):
+            for t in ysearch(q_):
+                if t not in have: cand.setdefault(t, {"t": t, "src": "이름 검색"})
         for code, nm in (naver_theme_stocks(words) if words else []):
             for suf in (".KS", ".KQ"):
                 if code + suf in have: break

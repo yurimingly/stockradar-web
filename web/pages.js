@@ -464,6 +464,12 @@ async function suggestSector(sym, name, etf) {
   const d = CATALOG.find(c => c.stocks.some(x => x.t === sym)); if (d) { const i = S.sectors.findIndex(s => s.name === d.name); if (i >= 0) return i; }
   const sm = await getSummary(sym), industry = sm?.industry || "";
   const names = S.sectors.map(s => s.name);
+  if (etf) {   // ETF는 AI 없이: 레버리지 → 테마(양자·보안 등) → 대표
+    const t = `${industry} ${name}`.toLowerCase();
+    const n = SECTOR_RULES[0][1].test(t) ? "레버리지·인버스 ETF" : SECTOR_RULES.slice(1).some(([k, re]) => k !== "고배당" && re.test(t)) ? "테마 ETF" : "대표 ETF";
+    if (!S.sectors.some(s => s.name === n)) splitEtfs();
+    const i = S.sectors.findIndex(s => s.name === n); if (i >= 0) return i;
+  }
   const ai = await geminiJson(`주식 종목을 아래 섹터 중 가장 알맞은 하나로 분류해. 회사의 핵심 사업 기준으로.\n섹터 목록: ${[...names, "기타"].join(", ")}\n종목: ${name} (${sym})${industry ? "\n업종: " + industry : ""}\nETF는 지수·테마에 맞는 섹터로 (레버리지·인버스면 레버리지 섹터). 맞는 게 없으면 '기타'.`,
     { type: "OBJECT", properties: { sector: { type: "STRING", enum: [...names, "기타"] } }, required: ["sector"] });
   if (ai?.sector && names.includes(ai.sector)) return names.indexOf(ai.sector);
@@ -523,7 +529,7 @@ function homeRow(st, secName, badge, badgeColor, badge2) {
   }
   const sp = shownPct(q || {}), mp = monthPct(q), ex = extLine(q);
   return `<div class="srow" data-sym="${esc(st.t)}">
-    <div class="grow" style="min-width:0"><div class="nm">${esc(st.t)}${S.favs.has(st.t) ? " ★" : ""}</div><div class="tk">${esc(st.ko)}${indOf(st.t) ? " · " + esc(indOf(st.t)) : ""}${secName ? " · " + esc(secName) : ""}</div>
+    <div class="grow" style="min-width:0"><div class="nm">${esc(st.t)}${S.favs.has(st.t) ? " ★" : ""}${st.etf ? ` <span class="etfTag">ETF</span>` : ""}</div><div class="tk">${esc(st.ko)}${indOf(st.t) ? " · " + esc(indOf(st.t)) : ""}${secName ? " · " + esc(secName) : ""}</div>
       ${badge ? `<div class="small b ell" style="color:${badgeColor};margin-top:2px">${esc(badge)}</div>` : ""}${badge2 ? `<div class="sub ell2" style="margin-top:2px">${esc(badge2)}</div>` : ""}</div>
     ${spark(q?.sp, mp == null ? "#8B8FA3" : mp >= 0 ? "#22C55E" : "#EF4444")}
     <div style="width:92px;text-align:right;flex:none"><div class="b">${q ? money(q.price, st.t) : "—"}</div>

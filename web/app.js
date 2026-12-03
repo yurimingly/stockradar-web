@@ -153,7 +153,21 @@ async function loadCatalog() {
     if (!us) { if (!S.deleted.has("sector:" + cs.name)) S.sectors.push(JSON.parse(JSON.stringify(cs))); continue; }
     for (const st of cs.stocks) if (!us.stocks.some(x => x.t === st.t) && !S.deleted.has(cs.name + ":" + st.t)) us.stocks.push(st);
   }
+  // 한 번만: 테마 섹터에 섞여 있던 ETF를 '테마 ETF' 섹터로 옮김
+  if (!LS.get("etfSplit", false)) { splitEtfs(); LS.set("etfSplit", true); }
   S.save();
+}
+const ETF_SECS = new Set(["대표 ETF", "레버리지·인버스 ETF", "테마 ETF"]);
+function splitEtfs() {
+  const moved = [];
+  for (const s of S.sectors) if (!ETF_SECS.has(s.name)) { moved.push(...s.stocks.filter(x => x.etf)); s.stocks = s.stocks.filter(x => !x.etf); }
+  let dst = S.sectors.find(s => s.name === "테마 ETF");
+  if (!dst) {
+    dst = { name: "테마 ETF", emoji: "🧺", stocks: [] };
+    let at = S.sectors.findIndex(s => s.name === "레버리지·인버스 ETF"); if (at < 0) at = S.sectors.findIndex(s => s.name === "대표 ETF");
+    S.sectors.splice(at + 1, 0, dst);
+  }
+  for (const m of moved) if (!S.sectors.some(s => s.stocks.some(x => x.t === m.t))) dst.stocks.push(m);
 }
 const allStocks = () => { const m = new Map(); for (const s of [...S.sectors, ...CATALOG]) for (const st of s.stocks) if (!m.has(st.t)) m.set(st.t, st); return m; };
 const findStock = sym => allStocks().get(sym) || { t: sym, ko: sym, desc: "", pts: [], etf: false };
@@ -255,11 +269,12 @@ function addStockSheet(secIdx) {
       const msgs = [];
       for (const h of list) {
         let idx = secIdx;
-        if (auto) idx = await suggestSector(h.sym, h.ko || h.name, h.etf);
+        // ETF는 테마 섹터에 넣지 않고 ETF 섹터로 (테마 섹터엔 개별 주식만)
+        if (auto || (h.etf && !ETF_SECS.has(S.sectors[idx].name))) idx = await suggestSector(h.sym, h.ko || h.name, h.etf);
         const known = allStocks().get(h.sym);
         S.sectors[idx].stocks.push(known || { t: h.sym, ko: h.ko || h.name, desc: "", pts: [], etf: !!h.etf });
         S.deleted.delete(S.sectors[idx].name + ":" + h.sym);
-        msgs.push(auto ? `${h.sym}→${S.sectors[idx].name}` : h.sym);
+        msgs.push(idx !== secIdx ? `${h.sym}→${S.sectors[idx].name}` : h.sym);
       }
       S.save(); toast("추가: " + msgs.join(", ")); quotesAt = 0; search();
       if (route().name === "home") renderHome(true);
