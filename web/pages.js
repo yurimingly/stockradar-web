@@ -1597,16 +1597,28 @@ async function renderX() {
   if (ps[0]) { LS.set("xSeen", ps[0].at); X_NEW = []; }
 }
 // 🏦 미국 기준금리(FOMC): 지금 금리 · 다음 발표 D-day · 올해/내년 일정 · 지난 결정과 그날 S&P
+// 금리 발표 다음 2번 — 연도·요일·한국 시각·D-day를 큰 칸으로
+function meetTiles(ms, hint) {
+  const now = Date.now();
+  return ms.filter(m => m.ms > now - 3 * 3600_000).slice(0, 2).map((m, i) => {
+    const dd = Math.ceil((m.ms - now) / 86400_000), d = new Date(m.ms);
+    const k = new Date(m.ms + 9 * 3600_000);   // 한국시간
+    const date = `${k.getUTCFullYear()}년 ${k.getUTCMonth() + 1}월 ${k.getUTCDate()}일 (${"일월화수목금토"[k.getUTCDay()]})`;
+    const time = d.toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hour: "numeric", minute: "2-digit" });
+    const hn = hint(m);
+    return `<div style="background:${i ? "var(--card)" : "var(--card2)"};border-radius:12px;padding:10px 12px;margin-top:${i ? 6 : 10}px">
+      <div class="between"><b class="small ${i ? "sub" : "ac"}">${i ? "그다음" : "다음 발표"}</b><span class="badge" style="background:${i ? "#4B5063" : "var(--accent)"};font-size:12px;padding:2px 7px">${dd <= 0 ? "오늘" : "D-" + dd}</span></div>
+      <div class="b" style="font-size:17px;margin-top:4px">${date}</div>
+      <div class="sub" style="font-size:13px;margin-top:2px">한국시간 ${time}${hn ? " · " + hn : ""}</div></div>`;
+  }).join("");
+}
 function fomcHtml(f, kst) {
   if (!f?.meetings?.length) return "";
-  const now = Date.now(), next = f.meetings.find(m => m.ms > now - 3 * 3600_000), r = f.rate;
-  const dd = next ? Math.ceil((next.ms - now) / 86400_000) : null;
+  const now = Date.now(), r = f.rate;
   let h = `<div class="sec">🏦 미국 기준금리 (FOMC) 발표일</div><div class="card">`;
   if (r) h += `<div class="between"><span class="small">지금 기준금리</span><b style="font-size:18px">${r.lo != null ? r.lo.toFixed(2) + "~" : ""}${r.hi.toFixed(2)}%</b></div>`;
-  if (next) h += `<div class="between" style="margin-top:6px"><span class="small">다음 발표</span><span><b class="ac">${kst(next.ms)}</b> <span class="badge" style="background:var(--accent);font-size:11px;padding:2px 7px">${dd <= 0 ? "오늘" : "D-" + dd}</span></span></div>
-    <div class="sub" style="margin-top:4px">미국 동부 오후 2시 발표 → 한국은 다음 날 새벽 ${new Date(next.ms).toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hour: "numeric", minute: "2-digit" })}${next.sep ? " · 이번엔 점도표(앞으로 금리 전망)도 나와요" : ""} · 30분 뒤 파월 의장 기자회견. 앱 알림을 켜 두면 발표 30분 전과 직후에 알려줘요.</div>`;
-  const fut = f.meetings.filter(m => m.ms > now).slice(0, 8);
-  h += `<div class="small b" style="margin-top:10px">앞으로 일정 (한국시간)</div>` + fut.map(m => `<div class="between" style="padding:5px 0;border-top:1px solid var(--line)"><span class="small">${kst(m.ms)}</span><span class="sub">${m.sep ? "📊 점도표" : ""}</span></div>`).join("");
+  h += meetTiles(f.meetings, m => m.sep ? "📊 점도표 나오는 날" : "") +
+    `<div class="sub" style="margin-top:6px">미국 동부 오후 2시 발표 → 한국은 다음 날 새벽 · 30분 뒤 파월 의장 기자회견. 앱 알림을 켜 두면 7일·3일·1일 전 오전 9시, 발표 30분 전, 발표 직후에 알려줘요.</div>`;
   const past = f.meetings.filter(m => m.ms < now).slice(-6).reverse();
   if (past.length) h += `<div class="small b" style="margin-top:10px">지난 결정 · 그날 S&P 500</div>` + past.map(m => `<div class="between" style="padding:5px 0;border-top:1px solid var(--line)"><span class="small">${m.d}</span><span class="small"><b class="${m.chg > 0 ? "r" : m.chg < 0 ? "g" : ""}">${m.chg > 0 ? "인상 +" + m.chg.toFixed(2) + "%p" : m.chg < 0 ? "인하 " + m.chg.toFixed(2) + "%p" : "동결"}</b> · S&P ${m.spx == null ? "—" : `<span class="${cls(m.spx)}">${pct(m.spx)}</span>`}</span></div>`).join("");
   return h + `<div class="sub" style="margin-top:6px">출처: 연준 공식 일정 · 금리는 FRED</div></div>`;
@@ -1614,10 +1626,9 @@ function fomcHtml(f, kst) {
 // 🇰🇷 한국 기준금리(금통위)
 function bokHtml(b, kst) {
   if (!b?.meetings?.length) return "";
-  const now = Date.now(), next = b.meetings.find(m => m.ms > now - 3 * 3600_000), dd = next ? Math.ceil((next.ms - now) / 86400_000) : null;
+  const now = Date.now();
   let h = `<div class="sec">🇰🇷 한국 기준금리 (금통위) 발표일</div><div class="card"><div class="between"><span class="small">지금 기준금리</span><b style="font-size:18px">${b.rate.toFixed(2)}%</b></div>`;
-  if (next) h += `<div class="between" style="margin-top:6px"><span class="small">다음 발표</span><span><b class="ac">${kst(next.ms)}</b> <span class="badge" style="background:var(--accent);font-size:11px;padding:2px 7px">${dd <= 0 ? "오늘" : "D-" + dd}</span></span></div><div class="sub" style="margin-top:4px">보통 오전 10시쯤 발표, 11시 총재 기자간담회.</div>`;
-  h += `<div class="small b" style="margin-top:10px">앞으로 일정</div>` + b.meetings.filter(m => m.ms > now).slice(0, 8).map(m => `<div style="padding:5px 0;border-top:1px solid var(--line)" class="small">${kst(m.ms)}</div>`).join("");
+  h += meetTiles(b.meetings, () => "") + `<div class="sub" style="margin-top:6px">보통 오전 10시쯤 발표, 11시 총재 기자간담회.</div>`;
   const past = b.meetings.filter(m => m.ms < now && m.chg != null).reverse();
   if (past.length) h += `<div class="small b" style="margin-top:10px">지난 결정 · 그날 코스피</div>` + past.map(m => `<div class="between" style="padding:5px 0;border-top:1px solid var(--line)"><span class="small">${m.d}</span><span class="small"><b class="${m.chg > 0 ? "r" : m.chg < 0 ? "g" : ""}">${m.chg > 0 ? "인상 +" + m.chg.toFixed(2) + "%p" : m.chg < 0 ? "인하 " + m.chg.toFixed(2) + "%p" : "동결"}</b> · 코스피 ${m.ks == null ? "—" : `<span class="${cls(m.ks)}">${pct(m.ks)}</span>`}</span></div>`).join("");
   return h + `<div class="sub" style="margin-top:6px">출처: 한국은행 금통위 일정 (2027년 일정은 2026.10.29 의결)</div></div>`;
