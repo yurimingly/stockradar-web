@@ -672,6 +672,42 @@ async function renderHistory(box, sym, label) {
 // ───────────── 매수 타이밍 신호 화면 ─────────────
 let sigMarket = 0;
 const MARKETS = [["^GSPC", "🇺🇸 S&P 500", "S&P 500", true], ["^IXIC", "🇺🇸 나스닥", "나스닥", true], ["^KS11", "🇰🇷 코스피", "코스피", false]];
+// 📈 연준 첫 금리 인상 뒤 S&P 500 — 사이클끼리 같은 날짜 축으로 겹쳐 보기 + 아래에 기준금리
+var hikeSel = null;
+const HIKE_COL = ["#22C55E", "#F97316", "#9CA3AF", "#60A5FA", "#A78BFA", "#F472B6"];
+async function drawHikes() {
+  const h = await data("hikes.json", 3600_000), box = $("#sigHike");
+  if (!box || !h?.events?.length) return;
+  const ev = [...h.events].reverse();   // 최신이 먼저
+  if (!hikeSel) hikeSel = new Set(ev.slice(0, 3).map(e => e.d));
+  const on = ev.map((e, i) => ({ ...e, col: HIKE_COL[i % HIKE_COL.length] })).filter(e => hikeSel.has(e.d));
+  const W = 340, H1 = 190, H2 = 80, L = 34, R = 6, xs = d => L + d / 366 * (W - L - R);
+  const ys = on.flatMap(e => e.pts.map(p => p[1])), ymin = Math.min(-10, ...ys), ymax = Math.max(10, ...ys);
+  const y1 = v => 8 + (ymax - v) / (ymax - ymin) * (H1 - 24);
+  const rs = on.flatMap(e => e.rate.map(p => p[1])), rmax = Math.max(1, ...rs);
+  const y2 = v => H1 + 6 + (rmax - v) / rmax * (H2 - 22);
+  const step = (ymax - ymin) > 60 ? 20 : 10, grid = [];
+  for (let v = Math.ceil(ymin / step) * step; v <= ymax; v += step) grid.push(v);
+  let svg = `<svg viewBox="0 0 ${W} ${H1 + H2}" style="width:100%;display:block">` +
+    grid.map(v => `<line x1="${L}" x2="${W - R}" y1="${y1(v)}" y2="${y1(v)}" stroke="${v === 0 ? "#555a6e" : "#2c2f3b"}" stroke-width="1"/><text x="${L - 4}" y="${y1(v) + 3}" font-size="9" fill="#8B8FA3" text-anchor="end">${v > 0 ? "+" : ""}${v}%</text>`).join("") +
+    [0, 90, 180, 270, 365].map(d => `<text x="${xs(d)}" y="${H1 - 4}" font-size="9" fill="#8B8FA3" text-anchor="middle">${d}일</text>`).join("") +
+    on.map(e => `<polyline fill="none" stroke="${e.col}" stroke-width="1.6" points="${e.pts.map(p => xs(p[0]).toFixed(1) + "," + y1(p[1]).toFixed(1)).join(" ")}"/>`).join("") +
+    [0, Math.round(rmax / 2), Math.round(rmax)].map(v => `<line x1="${L}" x2="${W - R}" y1="${y2(v)}" y2="${y2(v)}" stroke="#2c2f3b"/><text x="${L - 4}" y="${y2(v) + 3}" font-size="9" fill="#8B8FA3" text-anchor="end">${v}%</text>`).join("") +
+    on.map(e => { let pts = []; e.rate.forEach((p, i) => { if (i) pts.push(xs(p[0]).toFixed(1) + "," + y2(e.rate[i - 1][1]).toFixed(1)); pts.push(xs(p[0]).toFixed(1) + "," + y2(p[1]).toFixed(1)); });
+      return `<polyline fill="none" stroke="${e.col}" stroke-width="1.6" points="${pts.join(" ")}"/>`; }).join("") + `</svg>`;
+  const f = v => v == null ? `<span class="sub">—</span>` : `<span class="${cls(v)}">${v > 0 ? "+" : ""}${v.toFixed(1)}%</span>`;
+  const done = ev.filter(e => e.at["365"] != null), avg = done.length ? done.reduce((a, e) => a + e.at["365"], 0) / done.length : null;
+  const up = done.filter(e => e.at["365"] > 0).length;
+  box.innerHTML = `<div class="card" style="margin-top:8px"><div class="b ac">📈 금리 인상 시작 vs S&P 500</div>
+    <div class="sub" style="margin:4px 0 8px">연준이 금리를 처음 올린 날을 0일로 맞춰서 S&P 500이 어떻게 움직였는지 겹쳐 봐요. 아래는 그때 기준금리(상단)예요.</div>
+    <div class="chips" style="flex-wrap:wrap">${ev.map((e, i) => `<button class="chip sm ${hikeSel.has(e.d) ? "on" : ""}" data-hk="${e.d}" style="${hikeSel.has(e.d) ? `border-color:${HIKE_COL[i % HIKE_COL.length]}` : ""}"><span style="color:${HIKE_COL[i % HIKE_COL.length]}">━</span> ${e.name}</button>`).join("")}</div>
+    ${svg}
+    ${avg != null ? `<div class="small" style="margin-top:6px">첫 인상 뒤 1년: 지난 ${done.length}번 중 <b>${up}번 올랐고</b> 평균 ${f(avg)} · 처음 몇 달은 흔들려도 1년 뒤엔 대체로 올랐어요.</div>` : ""}
+    <div style="overflow-x:auto;margin-top:8px"><table class="tbl" style="width:100%;font-size:12px"><tr class="sub"><td>시작</td><td>+30일</td><td>+90일</td><td>+180일</td><td>+1년</td><td>1년 최저</td></tr>
+    ${ev.map((e, i) => `<tr><td><span style="color:${HIKE_COL[i % HIKE_COL.length]}">━</span> <b>${e.d}</b><div class="sub">금리 ${e.rate0?.toFixed(2)}%</div></td><td>${f(e.at["30"])}</td><td>${f(e.at["90"])}</td><td>${f(e.at["180"])}</td><td>${f(e.at["365"])}</td><td>${f(e.lo[1])}<div class="sub">${e.lo[0]}일째</div></td></tr>`).join("")}
+    </table></div><div class="sub" style="margin-top:6px">출처: 금리 FRED · 주가 Yahoo Finance (S&P 500 종가)</div></div>`;
+  box.querySelectorAll("[data-hk]").forEach(b => b.onclick = () => { const k = b.dataset.hk; hikeSel.has(k) ? hikeSel.delete(k) : hikeSel.add(k); if (!hikeSel.size) hikeSel.add(k); drawHikes(); });
+}
 async function renderSignals() {
   setHeader("🚦 매수 타이밍 신호", true);
   const [sym, , label, us] = MARKETS[sigMarket];
@@ -690,7 +726,8 @@ async function renderSignals() {
   }
   $("#app").innerHTML = `<div class="chips">${MARKETS.map((m, i) => `<button class="chip ${i === sigMarket ? "on" : ""}" data-m="${i}">${m[1]}</button>`).join("")}</div>
     <a class="card row" href="#/screener" style="text-decoration:none;margin-top:8px;padding:12px 14px"><span style="font-size:20px">🟢</span><div class="grow"><b class="ac">매수 신호 많은 종목 보기</b><div class="sub">내 종목·S&P 500 중 초록(매수 구간)이 여러 개 켜진 종목</div></div><b class="muted">›</b></a>
-    <div id="sigMain" style="margin-top:8px"><div class="spin">지표 불러오는 중…</div></div><div id="sigHist"></div>`;
+    <div id="sigMain" style="margin-top:8px"><div class="spin">지표 불러오는 중…</div></div><div id="sigHist"></div><div id="sigHike"></div>`;
+  drawHikes();
   $("#app").querySelectorAll("[data-m]").forEach(b => b.onclick = () => { sigMarket = +b.dataset.m; renderSignals(); });
   const [d, w, vix, fg] = await Promise.all([Y.chart(sym, "1y", "1d"), Y.chart(sym, "5y", "1wk"), Y.chart("^VIX", "5d", "1d"), Sig.fearGreed()]);
   const drawMain = () => {

@@ -120,3 +120,4 @@ table.cmp .stick .sub { max-width: 100px; }
 
 .etfTag{display:inline-block;font-size:10.5px;font-weight:700;color:#60A5FA;background:#1E3A5F;border-radius:6px;padding:1px 6px;margin-left:4px;vertical-align:middle}
 .rk{display:inline-block;min-width:22px;color:var(--sub);font-size:12px;font-weight:700;margin-right:4px}
+.tbl{border-collapse:collapse}.tbl td{padding:5px 4px;border-top:1px solid var(--line);vertical-align:top;text-align:right;white-space:nowrap}.tbl td:first-child{text-align:left}.tbl tr:first-child td{border-top:0}

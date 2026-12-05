@@ -1651,6 +1651,60 @@ def do_fomc():
     print("fomc", len(meets), "rate", rate, "next", next((m["d"] for m in meets if m["ms"] > NOW * 1000), None))
     return res
 
+# ───────── 연준 '첫 금리 인상' 이후 S&P 500 — 인상 사이클끼리 같은 날짜 축으로 비교 ─────────
+def do_hikes():
+    out_p = path("hikes.json")
+    old = load(out_p, {}) or {}
+    if old.get("at") and NOW - old["at"] / 1000 < 12 * 3600 and old.get("v") == 1: return old
+    if not FRED_KEY: return old
+    import datetime as dt
+    D = dt.date.fromisoformat
+    def obs(sid, start):
+        j = fred("series/observations", series_id=sid, observation_start=start) or {}
+        return [(o["date"], float(o["value"])) for o in j.get("observations", []) if o["value"] not in (".", "")]
+    rate = obs("DFEDTAR", "1990-01-01") + obs("DFEDTARU", "2008-12-16")   # 2008-12-16부터는 목표 범위 상단
+    if not rate: return old
+    # 금리가 바뀐 날만 뽑아서 '첫 인상' 찾기: 직전 변경이 인하였거나, 직전 인상 뒤 1년 넘게 안 올렸으면 새 인상 사이클
+    chg, prev = [], None
+    for d, v in rate:
+        if prev is not None and abs(v - prev) > 1e-9: chg.append((d, round(v - prev, 2), v))
+        prev = v
+    firsts, last_hike, last_dir = [], None, None
+    for d, c, v in chg:
+        if c > 0 and (last_dir is None or last_dir < 0 or (last_hike and (D(d) - D(last_hike)).days > 365)):
+            if D(d).year >= 1993: firsts.append(d)
+        if c > 0: last_hike = d
+        last_dir = 1 if c > 0 else -1
+    sp = chart("^GSPC", "max", "1d")
+    if not sp or not firsts: return old
+    days = [(time.strftime("%Y-%m-%d", time.gmtime(t)), c) for t, c in zip(sp["t"], sp["c"])]
+    rate_on = lambda day: next((v for d, v in reversed(rate) if d <= day), None)
+    events = []
+    for f in firsts:
+        i0 = next((i for i, (d, _) in enumerate(days) if d >= f), None)
+        if i0 is None: continue
+        b_d, b_c = days[i0]
+        pts, rpts, lastr = [], [], None
+        for d, c in days[i0:]:
+            off = (D(d) - D(b_d)).days
+            if off > 366: break
+            pts.append([off, round((c / b_c - 1) * 100, 2)])
+            r_ = rate_on(d)
+            if r_ != lastr: rpts.append([off, r_]); lastr = r_
+        if rpts and pts: rpts.append([pts[-1][0], lastr])
+        def at(n):
+            v = [y for x, y in pts if x <= n]
+            return v[-1] if v and pts[-1][0] >= n - 3 else None
+        lo = min(pts, key=lambda p: p[1]); hi = max(pts, key=lambda p: p[1])
+        now_d, now_c = days[-1]
+        events.append({"name": f"{f[:4]} 첫 인상", "d": b_d, "base": rnd(b_c), "rate0": rate_on(b_d), "pts": pts, "rate": rpts,
+                       "at": {str(n): at(n) for n in (7, 30, 90, 180, 365)}, "lo": lo, "hi": hi,
+                       "now": round((now_c / b_c - 1) * 100, 1), "nowDays": (D(now_d) - D(b_d)).days})
+    res = {"at": int(NOW * 1000), "v": 1, "events": events}
+    save(out_p, res)
+    print("hikes", [e["d"] for e in events])
+    return res
+
 # ───────── 한국 기준금리(한국은행 금통위) 발표일 ─────────
 # 한국은행은 다음 해 일정을 10월쯤 발표함(2027년: 2026-10-29 의결). 발표는 보통 오전 10시 전후, 11시 총재 기자간담회.
 BOK = {"rate": 3.25, "asof": "2026-11-26",
@@ -1692,6 +1746,8 @@ def do_econ():
                 up.append({"t": "Federal Funds Rate", "ko": FF_KO["Federal Funds Rate"], "at": m["ms"], "imp": "High", "fc": "",
                            "pv": f"{r0.get('hi', 0):.2f}%" if r0.get("hi") else "", "act": "", "nq": FF_NQ["Federal Funds Rate"]})
     except Exception as e: print("fomc fail", e)
+    try: do_hikes()
+    except Exception as e: print("hikes fail", e)
     try:   # 한국 기준금리도 2주 안이면 일정·알림에 넣음
         bk = do_bok()
         for m in bk["meetings"]:
