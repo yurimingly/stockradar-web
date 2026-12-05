@@ -1746,8 +1746,6 @@ def do_econ():
                 up.append({"t": "Federal Funds Rate", "ko": FF_KO["Federal Funds Rate"], "at": m["ms"], "imp": "High", "fc": "",
                            "pv": f"{r0.get('hi', 0):.2f}%" if r0.get("hi") else "", "act": "", "nq": FF_NQ["Federal Funds Rate"]})
     except Exception as e: print("fomc fail", e)
-    try: do_hikes()
-    except Exception as e: print("hikes fail", e)
     try:   # 한국 기준금리도 2주 안이면 일정·알림에 넣음
         bk = do_bok()
         for m in bk["meetings"]:
@@ -2217,6 +2215,8 @@ def main():
     except Exception as e: print("dcf fail", e)
     try: do_signals(stocks, q)
     except Exception as e: print('signals fail', e)
+    try: do_hikes()
+    except Exception as e: print("hikes fail", e)
     try: do_econ()
     except Exception as e: print('econ fail', e)
     try: do_x()
