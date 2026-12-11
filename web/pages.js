@@ -1581,12 +1581,15 @@ async function renderX() {
   let h = now ? `<div class="card" style="border-left:4px solid ${XV[now][1]}"><div class="sub">최근 7일 글 ${recent.length}개 기준</div><div class="b" style="font-size:20px;margin-top:2px">지금 ${XV[now][0]}</div>
     <div class="small" style="margin-top:4px">위험 ${cnt("risk")} · 중립 ${cnt("mid")} · 괜찮음 ${cnt("ok")}</div></div>` : "";
   h += note(d.hasKey ? `X 공식 API로 새 글만 받아요 (새 글 없으면 0원). 이번 달 ${(d.usage?.[new Date().toISOString().slice(0, 7)]?.reads) || 0}/${d.cap}개 읽음${d.capped ? " · 상한 도달, 다음 달까지 멈춤" : ""}` : "X API 키가 아직 없어요. 지금 보이는 글은 직접 정리해 둔 거예요.");
-  for (const p of ps) h += `<div class="card" style="padding:12px 14px"><div class="between"><span class="badge" style="background:${XV[p.v][1]};font-size:11px;padding:2px 7px">${XV[p.v][0]}</span><span class="sub">${kst(p.at)}</span></div>
+  const card = (p, dim) => `<div class="card" style="padding:12px 14px${dim ? ";opacity:.75" : ""}"><div class="between">${dim ? `<span class="badge" style="background:#4B5063;font-size:11px;padding:2px 7px">${p.kind === "promo" ? "홍보" : "잡담"}</span>` : `<span class="badge" style="background:${XV[p.v][1]};font-size:11px;padding:2px 7px">${XV[p.v][0]}</span>`}<span class="sub">${kst(p.at)}</span></div>
     <div style="margin-top:6px;line-height:1.55;font-size:14px">${esc(p.ko || p.text)}</div>
     ${p.text && p.ko ? `<details style="margin-top:6px"><summary class="sub">원문 보기</summary><div class="small muted" style="margin-top:4px;white-space:pre-wrap">${esc(p.text)}</div></details>` : ""}
     ${(p.tags || []).length ? `<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px">${p.tags.map(xTagChip).join("")}</div>` : ""}
     <a class="small ac" style="display:inline-block;margin-top:8px" href="${p.url}" target="_blank" rel="noopener">X에서 보기 ↗</a></div>`;
-  if (all.length > ps.length) h += note(`강의·도구 홍보 글 ${all.length - ps.length}개는 숨겼어요.`);
+  h += ps.map(p => card(p, false)).join("");
+  // 시장과 관계없는 글(강의·도구 홍보, 댓글 다툼·명언 같은 잡담)은 접어 두고 알림도 안 보냄
+  const off = all.filter(p => p.promo);
+  if (off.length) h += `<details class="card" style="padding:12px 14px"><summary class="sub">시장과 관계없는 글 ${off.length}개 (홍보 ${off.filter(p => p.kind === "promo" || !p.kind).length} · 잡담 ${off.filter(p => p.kind === "chat").length}) — 눌러서 보기</summary>${off.map(p => card(p, true)).join("")}</details>`;
   h += note("위험·중립·괜찮음은 글에 나온 단어(숏·조정·하락 / 돌파·매수·강세 등)로 자동 판정한 거라 참고용이에요. 투자 권유가 아니에요.");
   h = h.replace(/<div class="spin">.*?<\/div>/, "");
   $("#app").innerHTML = h;

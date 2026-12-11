@@ -1966,7 +1966,25 @@ GOOD_WORDS = r"breakout|breaking out|follow-through|constructive|healthy|favorab
 X_PROMO_PHRASES = ["access my tools", "contact us", "learn more", "concierge", "sign up", "workshop", "most powerful tool",
                    "free trial", "enroll", "register now", "real-time guidance", "take your trading to", "join us", "promo code"]
 X_PROMO = re.compile("|".join(re.escape(x) for x in X_PROMO_PHRASES) + r"|minervini\.com|mpa ?training|master trader program", re.I)
+# 같이 빼고 받는 강한 홍보 문구(검색어에 넣어 X가 아예 안 보냄 → 요금 0)
+X_PROMO_EXTRA = ["join now", "membership", "investing championships", "proprietary ai", "talk to a real person", "no more guessing", "stay sharp",
+                 "register today", "join my", "come to us"]
+X_PROMO = re.compile("|".join(re.escape(x) for x in X_PROMO_PHRASES + X_PROMO_EXTRA) +
+                     r"|minervini\.com|mpa ?training|master trader program|vcp (setups|patterns) (instantly|at the touch)|learn (a time-tested strategy )?from (one|a proven)|start today|minervini ?markets ?360|never too late to be the", re.I)
+# 시장과 관계있는 글: 지수·추세·포지션·업종·종목($티커)·거시 지표 이야기
+X_MARKET = re.compile(r"\$[A-Z]{1,5}\b|\b(markets?|index(es)?|indices|s&p|nasdaq|dow|rally|bear|bull|correction|pull(ing)? ?back|breakouts?|longs?|shorts?|positions?|exposure|bought|sold|buy(ing)?|sell(ing)?|stocks?|semis?|semiconductors?|sectors?|earnings|follow[- ]through|bottom(ed|ing)?|top(ped|ping)?|cyclical|oversold|overbought|hedg(e|ed|ing)|cash|leaders(hip)?|economy|fed|rates?|inflation|recession|cpi|gold|silver|oil|bitcoin|crypto|cyber ?security|volatility|vix)\b", re.I)
+# 시장 이야기가 아닌 잡담: 댓글 다툼·명언·옛 트레이더 논쟁·자랑
+X_CHAT = re.compile(r"comment on my post|armchair|pundits?|with all do respect|greatest traders|livermore|oldie but a goodie|best explanation of my|you can't see what i see|keep an open mind|wisest man|horse race|business of speculation|greatest invention|printing press|collection of books", re.I)
+
 def x_is_promo(text): return bool(X_PROMO.search(text or ""))
+
+def x_kind(p):
+    """market(시장 관련 → 알림·목록) / promo(홍보) / chat(잡담) — 뒤의 둘은 '관련 없는 글'로 접어 둠"""
+    t = p.get("text") or ""
+    if not t.strip(): return "market" if (p.get("ko") or "").strip() else "chat"   # 사진만 있는 글은 한국어 요약이 있을 때만
+    if x_is_promo(t): return "promo"
+    if X_CHAT.search(t) and not re.search(r"\$[A-Z]{1,5}\b", t): return "chat"
+    return "market" if X_MARKET.search(t) else "chat"
 
 def x_verdict(text):
     t = text.lower()
@@ -2041,7 +2059,7 @@ def do_x():
                 since = max(ids, key=int) if ids else None
                 left = max(10, X_MONTH_CAP - use["reads"])
                 # ① 검색으로 받기: 홍보 문구가 든 글은 X가 아예 안 보냄 → 그만큼 요금도 안 나감
-                q = f"from:{X_USER} -is:retweet -is:reply " + " ".join(f'-"{x}"' if " " in x else f"-{x}" for x in X_PROMO_PHRASES)
+                q = f"from:{X_USER} -is:retweet -is:reply " + " ".join(f'-"{x}"' if " " in x else f"-{x}" for x in X_PROMO_PHRASES + X_PROMO_EXTRA)
                 params = {"query": q, "tweet.fields": "created_at,note_tweet", "max_results": str(min(100, left))}
                 if since: params["since_id"] = since
                 else: params["max_results"] = "10"
@@ -2069,7 +2087,8 @@ def do_x():
         except Exception as e: print("x fail", e)
     st["posts"].sort(key=lambda x: -x["at"])
     for p in st["posts"]:   # 저장된 글로 다시 계산 (X는 다시 안 부름)
-        p["tags"] = x_tags(p); p["promo"] = x_is_promo(p.get("text"))
+        p["tags"] = x_tags(p); p["kind"] = x_kind(p)
+        p["promo"] = p["kind"] != "market"   # 예전 앱도 이 값으로 숨김·알림 제외
     st["at"] = int(NOW * 1000); st["hasKey"] = bool(tok); st["cap"] = X_MONTH_CAP
     save(fp, st)
     save(path("x.json"), {k: v for k, v in st.items()})
