@@ -553,7 +553,12 @@ function renderHome(quotesOnly, force) {
     html += econBannerHtml() + xBannerHtml();
     html += `<div class="between" style="margin:8px 2px"><div class="small b ${sc}" id="sumLine" style="line-height:1.45">${sum}</div><button class="chip sm" id="sortBtn">${SORT_NAMES[H.sort]} ⇅</button></div>`;
     if (H.tab === -2 && !items.length) html += `<div class="sub" style="text-align:center;padding:50px 16px;font-size:14px">관심 종목이 아직 없어요.<br><br>종목을 길게 누르거나, 상세 화면의 ☆를 눌러 추가하세요.</div>`;
-    const kr = items.filter(([st]) => isKr(st.t)), us = items.filter(([st]) => !isKr(st.t));
+    let kr = items.filter(([st]) => isKr(st.t)), us = items.filter(([st]) => !isKr(st.t));
+    // 섹터 탭에서 미국·한국이 섞여 있으면 한국은 시가총액 1~4위만 (관심★ 종목은 항상)
+    if (H.tab >= 0 && kr.length > 4 && us.length) {
+      const top = new Set([...kr].sort((a, b) => (capUsd(b[0].t) ?? -1) - (capUsd(a[0].t) ?? -1)).slice(0, 4).map(([st]) => st.t));
+      kr = kr.filter(([st]) => top.has(st.t) || S.favs.has(st.t));
+    }
     const group = (title, list) => { const p = list.map(([st]) => Q[st.t]).filter(Boolean).map(shownPct);
       return `<div class="flag">${title} ${list.length}${p.length ? " · 평균 " + pct(p.reduce((a, b) => a + b, 0) / p.length) : ""}</div>` + rows(list); };
     // 미국·한국은 나눠서, 각 묶음 안에서는 고른 정렬 순서대로 순위 번호
