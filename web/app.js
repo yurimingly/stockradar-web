@@ -153,9 +153,24 @@ async function loadCatalog() {
     if (!us) { if (!S.deleted.has("sector:" + cs.name)) S.sectors.push(JSON.parse(JSON.stringify(cs))); continue; }
     for (const st of cs.stocks) if (!us.stocks.some(x => x.t === st.t) && !S.deleted.has(cs.name + ":" + st.t)) us.stocks.push(st);
   }
+  // 한 번만: 테슬라는 로봇 → 클린에너지·ESS로
+  if (!LS.get("tslaMove", false)) {
+    const rob = S.sectors.find(s => s.name.startsWith("로봇")), cl = S.sectors.find(s => s.name.startsWith("클린에너지"));
+    const t = rob?.stocks.find(x => x.t === "TSLA");
+    if (t && cl) { rob.stocks = rob.stocks.filter(x => x.t !== "TSLA"); if (!cl.stocks.some(x => x.t === "TSLA")) cl.stocks.unshift(t); }
+    LS.set("tslaMove", true);
+  }
+  dedupeSectors(CATALOG);
   // 한 번만: 테마 섹터에 섞여 있던 ETF를 '테마 ETF' 섹터로 옮김
   if (!LS.get("etfSplit", false)) { splitEtfs(); LS.set("etfSplit", true); }
   S.save();
+}
+// 한 종목은 한 섹터에만: 기본 목록에서 그 종목이 속한 섹터에 남기고(없으면 처음 나온 곳) 나머지에선 뺌
+function dedupeSectors(cat) {
+  const home = new Map(); for (const s of cat || []) for (const x of s.stocks) if (!home.has(x.t)) home.set(x.t, s.name);
+  const keep = new Map();
+  for (const s of S.sectors) for (const x of s.stocks) { const cur = keep.get(x.t); if (!cur || (cur.name !== home.get(x.t) && s.name === home.get(x.t))) keep.set(x.t, s); }
+  for (const s of S.sectors) { const seen = new Set(); s.stocks = s.stocks.filter(x => keep.get(x.t) === s && !seen.has(x.t) && seen.add(x.t)); }
 }
 const ETF_SECS = new Set(["대표 ETF", "레버리지·인버스 ETF", "테마 ETF"]);
 function splitEtfs() {
@@ -224,7 +239,7 @@ function addStockSheet(secIdx) {
     <div id="hits"></div>
     <button class="btn" id="addBtn" disabled style="margin-top:8px">추가할 종목을 고르세요</button>
     <button class="btn ghost" id="closeBtn" style="margin-top:6px">닫기</button>`, el => {
-    const exists = sym => auto ? S.sectors.some(s => s.stocks.some(x => x.t === sym)) : S.sectors[secIdx].stocks.some(x => x.t === sym);
+    const exists = sym => S.sectors.some(s => s.stocks.some(x => x.t === sym));   // 한 종목은 한 섹터에만
     let timer;
     const upd = () => { const b = $("#addBtn", el); b.disabled = !sel.size; b.textContent = sel.size ? `선택한 ${sel.size}개 추가` : "추가할 종목을 고르세요"; };
     async function search() {
