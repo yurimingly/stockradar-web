@@ -1682,6 +1682,16 @@ async function renderEcon() {
 async function applyFill() {
   const f = await data("fill.json", 3600_000); if (!f?.sectors) return;
   const seen = new Set(LS.get("fillSeen", [])), added = [];
+  // 예전에 자동으로 넣었는데 이제 업종 조건(본업)에 안 맞는 종목은 뺌 (관심★은 그대로)
+  let removed = 0;
+  if (f.ok) for (const sec of S.sectors) {
+    const okSet = new Set(f.ok[sec.name] || []);
+    if (!(sec.name in f.ok)) continue;
+    const before = sec.stocks.length;
+    sec.stocks = sec.stocks.filter(x => !(x.auto || (x.desc || "").startsWith("⭐ 추천")) || okSet.has(x.t) || S.favs.has(x.t));
+    removed += before - sec.stocks.length;
+  }
+  if (removed) S.save();
   for (const [name, list] of Object.entries(f.sectors)) {
     const sec = S.sectors.find(s => s.name === name); if (!sec) continue;
     for (const x of list) {

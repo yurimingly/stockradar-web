@@ -1398,7 +1398,7 @@ FILL = {  # 섹터: ([미국 테마 ETF], [네이버 테마 이름에 들어간 
     "화장품·뷰티": ([], ["화장품"], r"cosmetic|beauty|personal products"),
     "고배당": (["SCHD", "VYM", "HDV"], [], r""),
 }
-FILL_VER = 6
+FILL_VER = 7
 FILL_TARGET, FILL_MAX_ADD = 15, 8          # 섹터당 15개까지 채우되, 한 번에 최대 8개
 US_MIN_CAP, KR_MIN_CAP_KRW = 2e9, 3e11      # 미국 20억 달러 · 한국 3,000억 원 이상만
 
@@ -1427,7 +1427,8 @@ def fits(sym, pattern):
         r = get(f"https://query2.finance.yahoo.com/v10/finance/quoteSummary/{urllib.parse.quote(sym)}?modules=assetProfile" + cq())
         try: ap = r.json()["quoteSummary"]["result"][0].get("assetProfile") or {}
         except Exception: ap = {}
-        PROFILE[sym] = f"{ap.get('sector', '')} {ap.get('industry', '')} {(ap.get('longBusinessSummary') or '')[:400]}".lower()
+        # 토스처럼 '본업'으로만 판단: 업종 + 사업설명 첫 문장(약 200자)만 봄 (뒤쪽에 곁다리로 나온 말은 무시)
+        PROFILE[sym] = f"{ap.get('sector', '')} {ap.get('industry', '')} {(ap.get('longBusinessSummary') or '')[:200]}".lower()
     return bool(re.search(pattern, PROFILE[sym]))
 
 def naver_text(url):
@@ -1474,12 +1475,11 @@ def do_fill(catalog):
     if old and old.get("v") == FILL_VER and not stale("fill", 7 * 86400): return old
     have = {x["t"] for s in catalog for x in s["stocks"]}
     rate = (quotes(["KRW=X"]).get("KRW=X") or {}).get("price") or 1400
-    res = {}
+    res, ok = {}, {}
     for sec_name, (etfs, words, must) in FILL.items():
         sec = next((s for s in catalog if s["name"] == sec_name), None)
         if not sec: continue
-        room = min(FILL_MAX_ADD, FILL_TARGET - len(sec["stocks"]))
-        if room <= 0: res[sec_name] = []; continue
+        room = max(0, min(FILL_MAX_ADD, FILL_TARGET - len(sec["stocks"])))
         cand = {}
         for e in etfs:
             for t in etf_top(e):
@@ -1501,6 +1501,7 @@ def do_fill(catalog):
                 if not hit: continue
                 cap = qs[hit]["cap"]
                 if cap < KR_MIN_CAP_KRW: continue
+                if must and not fits(hit, must): continue   # 네이버 테마엔 곁다리 종목(통신사 등)이 많아서 본업 확인
                 rows.append({"t": hit, "ko": c["ko"], "capUsd": cap / rate, "src": c["src"]})
             else:
                 qq = qs.get(c["t"]) or {}
@@ -1510,8 +1511,9 @@ def do_fill(catalog):
                 rows.append({"t": c["t"], "ko": qq.get("sname") or qq.get("name") or c["t"], "capUsd": qq["cap"], "src": c["src"]})
         rows.sort(key=lambda x: -x["capUsd"])
         res[sec_name] = rows[:room]
+        ok[sec_name] = [r["t"] for r in rows]   # 조건을 통과한 전체 — 앱은 예전에 자동으로 넣었는데 여기 없는 종목을 뺌
         print("fill", sec_name, [r["t"] for r in res[sec_name]])
-    out = {"at": int(NOW * 1000), "v": FILL_VER, "sectors": res}
+    out = {"at": int(NOW * 1000), "v": FILL_VER, "sectors": res, "ok": ok}
     save(path("fill.json"), out); mark("fill")
     return out
 

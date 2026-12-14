@@ -160,6 +160,16 @@ async function loadCatalog() {
     if (t && cl) { rob.stocks = rob.stocks.filter(x => x.t !== "TSLA"); if (!cl.stocks.some(x => x.t === "TSLA")) cl.stocks.unshift(t); }
     LS.set("tslaMove", true);
   }
+  // 한 번만(목록 개편 15): 기본 목록 종목은 그 업종 섹터로 옮기고, LG전자는 로봇 탭에서 뺌
+  if (!LS.get("rehome15", false)) {
+    const home = new Map(); for (const s of CATALOG) for (const x of s.stocks) if (!home.has(x.t)) home.set(x.t, s.name);
+    for (const s of S.sectors) for (const x of [...s.stocks]) {
+      const h = home.get(x.t), dst = h && h !== s.name && S.sectors.find(z => z.name === h);
+      if (dst) { s.stocks = s.stocks.filter(y => y.t !== x.t); if (!dst.stocks.some(y => y.t === x.t)) dst.stocks.push(x); }
+    }
+    const rob = S.sectors.find(s => s.name.startsWith("로봇")); if (rob) rob.stocks = rob.stocks.filter(x => x.t !== "066570.KS");
+    LS.set("rehome15", true);
+  }
   dedupeSectors(CATALOG);
   // 한 번만: 테마 섹터에 섞여 있던 ETF를 '테마 ETF' 섹터로 옮김
   if (!LS.get("etfSplit", false)) { splitEtfs(); LS.set("etfSplit", true); }
