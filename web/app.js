@@ -744,7 +744,7 @@ async function renderIndex() {
   $("#app").querySelectorAll("[data-ix]").forEach(b => b.onclick = () => { idxSym = b.dataset.ix; renderIndex(); });
   $("#app").querySelectorAll("[data-rg]").forEach(b => b.onclick = () => { idxRange = b.dataset.rg; renderIndex(); });
   const [, label, days, kind] = IDX_RG.find(r => r[0] === idxRange), sym = idxSym;
-  const [c, live] = await Promise.all([data(`c/${fname(sym)}.${kind}.json`, 600_000), data(`c/${fname(sym)}.i.json`, 120_000)]);
+  const [c, live, rates] = await Promise.all([data(`c/${fname(sym)}.${kind}.json`, 600_000), data(`c/${fname(sym)}.i.json`, 120_000), data("rates.json", 3600_000)]);
   if (sym !== idxSym) return;
   const box = $("#ixBody"); if (!box) return;
   if (!c?.t?.length) { box.innerHTML = `<div class="card sub">이 지수 차트는 아직 모으는 중이에요. 조금 뒤 다시 열어 주세요.</div>`; return; }
@@ -756,16 +756,28 @@ async function renderIndex() {
   const v = pts.map(p => p[1]), first = v[0], last = v.at(-1), hi = Math.max(...v), lo = Math.min(...v), ih = v.indexOf(hi);
   const fmt = x => x.toLocaleString("en-US", { maximumFractionDigits: 2, minimumFractionDigits: 2 });
   const ch = (last / first - 1) * 100, dd = (last / hi - 1) * 100, up = last >= first, col = up ? "#F04452" : "#3182F6";
-  const W = 340, H = 220, L = 4, R = 44, T = 18, B = H - 18, pad = (hi - lo) * 0.06 || 1, ymin = lo - pad, ymax = hi + pad;
+  const W = 340, H = rates?.us ? 312 : 220, L = 4, R = 44, T = 18, B = rates?.us ? 196 : H - 18, DL = rates?.us ? 210 : H - 4, pad = (hi - lo) * 0.06 || 1, ymin = lo - pad, ymax = hi + pad;
   const X = i => L + i * (W - L - R) / (v.length - 1), Y = d => T + (ymax - d) / (ymax - ymin) * (B - T);
   const dfmt = t => { const k = new Date(t * 1000 + 9 * 3600_000); return kind === "w" ? `${k.getUTCFullYear()}.${String(k.getUTCMonth() + 1).padStart(2, "0")}` : `${String(k.getUTCFullYear()).slice(2)}.${String(k.getUTCMonth() + 1).padStart(2, "0")}.${String(k.getUTCDate()).padStart(2, "0")}`; };
   const line = v.map((d, i) => `${X(i).toFixed(1)},${Y(d).toFixed(1)}`).join(" ");
+  // 밑에: 미국 기준금리(상단) 계단선 — 위 차트와 같은 날짜 축
+  const ymd = t => new Date(t * 1000).toISOString().slice(0, 10);
+  const rOf = t => { const d = ymd(t); let r = null; for (const [sd, sv] of rates?.us || []) { if (sd <= d) r = sv; else break; } return r; };
+  const rv = rates?.us ? pts.map(p => rOf(p[0])) : null;
+  let rateSvg = "";
+  if (rv && rv.some(x => x != null)) {
+    const RT = 228, RB = H - 8, rmx = Math.max(1, ...rv.filter(x => x != null)), RY = r => RT + (rmx - r) / rmx * (RB - RT);
+    let pth = ""; rv.forEach((r, i) => { if (r == null) return; pth += (pth ? ` L${X(i).toFixed(1)},${RY(i && rv[i - 1] != null ? rv[i - 1] : r).toFixed(1)} L` : "M") + `${X(i).toFixed(1)},${RY(r).toFixed(1)}`; });
+    rateSvg = `<text x="${L}" y="${RT - 8}" font-size="10" fill="#8B8FA3">미국 기준금리(상단) ${rv.at(-1)?.toFixed(2)}%</text>` +
+      [0, rmx / 2, rmx].map(r => `<line x1="${L}" x2="${W - R}" y1="${RY(r)}" y2="${RY(r)}" stroke="#2c2f3b"/><text x="${W - R + 4}" y="${RY(r) + 3}" font-size="9" fill="#8B8FA3">${r.toFixed(1)}%</text>`).join("") +
+      `<path d="${pth}" fill="none" stroke="#F59E0B" stroke-width="1.8"/>`;
+  }
   let svg = `<svg id="ixSvg" viewBox="0 0 ${W} ${H}" style="width:100%;display:block;touch-action:none"><defs><linearGradient id="ixg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".25"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>` +
     [0, 1, 2, 3].map(k => { const d = ymin + (ymax - ymin) * k / 3; return `<line x1="${L}" x2="${W - R}" y1="${Y(d)}" y2="${Y(d)}" stroke="#2c2f3b"/><text x="${W - R + 4}" y="${Y(d) + 3}" font-size="9" fill="#8B8FA3">${Math.round(d).toLocaleString("en-US")}</text>`; }).join("") +
-    [0, Math.floor(v.length / 2), v.length - 1].map(i => `<text x="${Math.min(Math.max(X(i), 28), W - R - 28)}" y="${H - 4}" font-size="9" fill="#8B8FA3" text-anchor="middle">${dfmt(pts[i][0])}</text>`).join("") +
+    [0, Math.floor(v.length / 2), v.length - 1].map(i => `<text x="${Math.min(Math.max(X(i), 28), W - R - 28)}" y="${DL}" font-size="9" fill="#8B8FA3" text-anchor="middle">${dfmt(pts[i][0])}</text>`).join("") + rateSvg +
     `<polygon points="${line} ${X(v.length - 1)},${B} ${X(0)},${B}" fill="url(#ixg)"/><polyline points="${line}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round"/>` +
     `<circle cx="${X(ih)}" cy="${Y(hi)}" r="3.5" fill="#fff"/><text x="${Math.min(Math.max(X(ih), 36), W - R - 36)}" y="${Y(hi) - 6}" font-size="10" fill="#fff" text-anchor="middle">최고 ${Math.round(hi).toLocaleString("en-US")}</text>` +
-    `<g id="ixHair" style="display:none"><line id="ixL" y1="${T}" y2="${B}" stroke="#555a6e"/><circle id="ixC" r="5" fill="${col}"/><text id="ixT" y="12" font-size="11" font-weight="700" fill="#fff" text-anchor="middle"></text></g></svg>`;
+    `<g id="ixHair" style="display:none"><line id="ixL" y1="${T}" y2="${H - 8}" stroke="#555a6e"/><circle id="ixC" r="5" fill="${col}"/><text id="ixT" y="12" font-size="11" font-weight="700" fill="#fff" text-anchor="middle"></text></g></svg>`;
   const stat = (l, x, c2) => `<div style="flex:1"><div class="sub" style="font-size:11.5px">${l}</div><div class="b" style="${c2 ? "color:" + c2 : ""}">${x}</div></div>`;
   box.innerHTML = `<div class="card"><div class="sub">${IDX.find(x => x[0] === sym)[1]}</div><div class="b" style="font-size:28px">${fmt(last)}</div>
     <div class="b" style="color:${ch >= 0 ? "#F04452" : "#3182F6"}">${label} 동안 ${ch >= 0 ? "+" : ""}${ch.toFixed(1)}%</div>${svg}
@@ -776,7 +788,7 @@ async function renderIndex() {
     const i = Math.max(0, Math.min(v.length - 1, Math.round((px - L) / (W - L - R) * (v.length - 1)))); hair.style.display = "";
     $("#ixL").setAttribute("x1", X(i)); $("#ixL").setAttribute("x2", X(i)); $("#ixC").setAttribute("cx", X(i)); $("#ixC").setAttribute("cy", Y(v[i]));
     const k = new Date(pts[i][0] * 1000 + 9 * 3600_000); const t = $("#ixT"); t.setAttribute("x", Math.min(Math.max(X(i), 80), W - R - 40));
-    t.textContent = `${k.getUTCFullYear()}.${String(k.getUTCMonth() + 1).padStart(2, "0")}.${String(k.getUTCDate()).padStart(2, "0")}  ${fmt(v[i])}`; e.preventDefault?.(); };
+    t.textContent = `${k.getUTCFullYear()}.${String(k.getUTCMonth() + 1).padStart(2, "0")}.${String(k.getUTCDate()).padStart(2, "0")}  ${fmt(v[i])}${rv?.[i] != null ? "  · 금리 " + rv[i].toFixed(2) + "%" : ""}`; e.preventDefault?.(); };
   const hide = () => hair.style.display = "none";
   el.addEventListener("touchstart", show, { passive: false }); el.addEventListener("touchmove", show, { passive: false }); el.addEventListener("touchend", hide);
   el.addEventListener("mousemove", show); el.addEventListener("mouseleave", hide);

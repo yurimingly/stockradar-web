@@ -1612,7 +1612,7 @@ MONTHS_EN = {m: i for i, m in enumerate(["January", "February", "March", "April"
 def do_fomc():
     out_p = path("fomc.json")
     old = load(out_p, {}) or {}
-    if old.get("at") and NOW - old["at"] / 1000 < 12 * 3600 and old.get("v") == 1: return old
+    if old.get("at") and NOW - old["at"] / 1000 < 12 * 3600 and old.get("v") == 2 and os.path.exists(path("rates.json")): return old
     from zoneinfo import ZoneInfo
     import datetime as dt
     meets = []
@@ -1666,6 +1666,13 @@ def do_hikes():
         return [(o["date"], float(o["value"])) for o in j.get("observations", []) if o["value"] not in (".", "")]
     rate = obs("DFEDTAR", "1990-01-01") + obs("DFEDTARU", "2008-12-16")   # 2008-12-16부터는 목표 범위 상단
     if not rate: return old
+    # 지수 차트 밑에 같이 그릴 기준금리: 바뀐 날만 [날짜, 금리(상단)] — 1990년부터
+    steps, pv = [], None
+    for d, v in rate:
+        if pv is None or abs(v - pv) > 1e-9: steps.append([d, v])
+        pv = v
+    steps.append([rate[-1][0], rate[-1][1]])
+    save(path("rates.json"), {"at": int(NOW * 1000), "us": steps})
     # 금리가 바뀐 날만 뽑아서 '첫 인상' 찾기: 직전 변경이 인하였거나, 직전 인상 뒤 1년 넘게 안 올렸으면 새 인상 사이클
     chg, prev = [], None
     for d, v in rate:
@@ -1702,7 +1709,7 @@ def do_hikes():
         events.append({"name": f"{f[:4]} 첫 인상", "d": b_d, "base": rnd(b_c), "rate0": rate_on(b_d), "pts": pts, "rate": rpts,
                        "at": {str(n): at(n) for n in (7, 30, 90, 180, 365)}, "lo": lo, "hi": hi,
                        "now": round((now_c / b_c - 1) * 100, 1), "nowDays": (D(now_d) - D(b_d)).days})
-    res = {"at": int(NOW * 1000), "v": 1, "events": events}
+    res = {"at": int(NOW * 1000), "v": 2, "events": events}
     save(out_p, res)
     print("hikes", [e["d"] for e in events])
     return res
