@@ -1260,6 +1260,7 @@ function drawerDrag(row) {
 const STUDY = t => ({
   compare: ["⚖️", "종목 비교 (PER·PBR·성장률…)", "go:compare/" + (t >= 0 ? t : -2) + "/0"],
   discover: ["🔭", "종목 발굴 (화제·스크리너·전문가)", "go:discover"],
+  index: ["📈", "지수 차트 (나스닥·S&P·코스피, 10년)", "go:index"],
   signals: ["🚦", "매수 타이밍 신호 (공포지수·VIX·RSI)", "go:signals"],
   screener: ["🟢", "매수 신호 많은 종목", "go:screener"],
   econ: ["📅", "경제 캘린더 (CPI·고용·금리 발표)", "go:econ"],
@@ -1330,6 +1331,7 @@ async function render(force) {
     case "home": return renderHome(false, force);
     case "detail": return renderDetail(r.sym, force);
     case "signals": return renderSignals(force);
+    case "index": return renderIndex();
     case "settings": return renderSettings();
     case "compare": return renderCompare(a);
     case "discover": return renderDiscover();

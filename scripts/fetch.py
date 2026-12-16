@@ -2144,7 +2144,7 @@ def main():
         if stale("w:" + sym, 20 * 3600) or not os.path.exists(path("c", f + ".w.json")):
             c = chart(sym, "10y", "1wk")
             if c: save(path("c", f + ".w.json"), c); mark("w:" + sym)
-    with ThreadPoolExecutor(6) as ex: list(ex.map(do_chart, chart_syms + ["^GSPC", "^IXIC", "^KS11", "^VIX"]))
+    with ThreadPoolExecutor(6) as ex: list(ex.map(do_chart, chart_syms + ["^GSPC", "^IXIC", "^KS11", "^VIX", "^DJI", "^KQ11"]))
     # 목록용 미니 차트·1개월 수익률: 최근 1개월 일봉 종가 (안드로이드 목록과 같은 기준)
     for sym in chart_syms:
         d = load(path("c", fname(sym) + ".d.json"))

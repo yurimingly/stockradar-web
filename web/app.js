@@ -733,6 +733,54 @@ async function drawHikes() {
     </table></div><div class="sub" style="margin-top:6px">출처: 금리 FRED · 주가 Yahoo Finance (S&P 500 종가)</div></div>`;
   box.querySelectorAll("[data-hk]").forEach(b => b.onclick = () => { const k = b.dataset.hk; hikeSel.has(k) ? hikeSel.delete(k) : hikeSel.add(k); if (!hikeSel.size) hikeSel.add(k); drawHikes(); });
 }
+// 📈 지수 차트 — 나스닥·S&P 500·다우·코스피·코스닥, 1개월~10년 (서버가 모아 둔 일봉 2년·주봉 10년)
+var idxSym = "^IXIC", idxRange = "5y", idxTouch = null;
+const IDX = [["^IXIC", "🇺🇸 나스닥"], ["^GSPC", "🇺🇸 S&P 500"], ["^DJI", "🇺🇸 다우"], ["^KS11", "🇰🇷 코스피"], ["^KQ11", "🇰🇷 코스닥"]];
+const IDX_RG = [["1mo", "1개월", 31, "d"], ["6mo", "6개월", 183, "d"], ["1y", "1년", 366, "d"], ["5y", "5년", 5 * 366, "w"], ["10y", "10년", 10 * 366, "w"]];
+async function renderIndex() {
+  setHeader("📈 지수 차트", true);
+  const chips = (list, cur, attr) => `<div class="chips" style="margin-bottom:8px">${list.map(([k, l]) => `<button class="chip ${k === cur ? "on" : ""}" data-${attr}="${k}">${l}</button>`).join("")}</div>`;
+  $("#app").innerHTML = chips(IDX, idxSym, "ix") + chips(IDX_RG, idxRange, "rg") + `<div id="ixBody"><div class="sub">불러오는 중…</div></div>`;
+  $("#app").querySelectorAll("[data-ix]").forEach(b => b.onclick = () => { idxSym = b.dataset.ix; renderIndex(); });
+  $("#app").querySelectorAll("[data-rg]").forEach(b => b.onclick = () => { idxRange = b.dataset.rg; renderIndex(); });
+  const [, label, days, kind] = IDX_RG.find(r => r[0] === idxRange), sym = idxSym;
+  const [c, live] = await Promise.all([data(`c/${fname(sym)}.${kind}.json`, 600_000), data(`c/${fname(sym)}.i.json`, 120_000)]);
+  if (sym !== idxSym) return;
+  const box = $("#ixBody"); if (!box) return;
+  if (!c?.t?.length) { box.innerHTML = `<div class="card sub">이 지수 차트는 아직 모으는 중이에요. 조금 뒤 다시 열어 주세요.</div>`; return; }
+  const from = Date.now() / 1000 - days * 86400;
+  let pts = c.t.map((t, i) => [t, c.c[i]]).filter(([t, v]) => t >= from && v != null);
+  const now = live?.m?.price;
+  if (now && pts.length) { if (kind === "w") pts[pts.length - 1] = [pts.at(-1)[0], now]; else if ((live.m.time || 0) - pts.at(-1)[0] > 12 * 3600) pts.push([live.m.time, now]); }
+  if (pts.length < 2) { box.innerHTML = `<div class="card sub">데이터가 부족해요.</div>`; return; }
+  const v = pts.map(p => p[1]), first = v[0], last = v.at(-1), hi = Math.max(...v), lo = Math.min(...v), ih = v.indexOf(hi);
+  const fmt = x => x.toLocaleString("en-US", { maximumFractionDigits: 2, minimumFractionDigits: 2 });
+  const ch = (last / first - 1) * 100, dd = (last / hi - 1) * 100, up = last >= first, col = up ? "#F04452" : "#3182F6";
+  const W = 340, H = 220, L = 4, R = 44, T = 18, B = H - 18, pad = (hi - lo) * 0.06 || 1, ymin = lo - pad, ymax = hi + pad;
+  const X = i => L + i * (W - L - R) / (v.length - 1), Y = d => T + (ymax - d) / (ymax - ymin) * (B - T);
+  const dfmt = t => { const k = new Date(t * 1000 + 9 * 3600_000); return kind === "w" ? `${k.getUTCFullYear()}.${String(k.getUTCMonth() + 1).padStart(2, "0")}` : `${String(k.getUTCFullYear()).slice(2)}.${String(k.getUTCMonth() + 1).padStart(2, "0")}.${String(k.getUTCDate()).padStart(2, "0")}`; };
+  const line = v.map((d, i) => `${X(i).toFixed(1)},${Y(d).toFixed(1)}`).join(" ");
+  let svg = `<svg id="ixSvg" viewBox="0 0 ${W} ${H}" style="width:100%;display:block;touch-action:none"><defs><linearGradient id="ixg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".25"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>` +
+    [0, 1, 2, 3].map(k => { const d = ymin + (ymax - ymin) * k / 3; return `<line x1="${L}" x2="${W - R}" y1="${Y(d)}" y2="${Y(d)}" stroke="#2c2f3b"/><text x="${W - R + 4}" y="${Y(d) + 3}" font-size="9" fill="#8B8FA3">${Math.round(d).toLocaleString("en-US")}</text>`; }).join("") +
+    [0, Math.floor(v.length / 2), v.length - 1].map(i => `<text x="${Math.min(Math.max(X(i), 28), W - R - 28)}" y="${H - 4}" font-size="9" fill="#8B8FA3" text-anchor="middle">${dfmt(pts[i][0])}</text>`).join("") +
+    `<polygon points="${line} ${X(v.length - 1)},${B} ${X(0)},${B}" fill="url(#ixg)"/><polyline points="${line}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round"/>` +
+    `<circle cx="${X(ih)}" cy="${Y(hi)}" r="3.5" fill="#fff"/><text x="${Math.min(Math.max(X(ih), 36), W - R - 36)}" y="${Y(hi) - 6}" font-size="10" fill="#fff" text-anchor="middle">최고 ${Math.round(hi).toLocaleString("en-US")}</text>` +
+    `<g id="ixHair" style="display:none"><line id="ixL" y1="${T}" y2="${B}" stroke="#555a6e"/><circle id="ixC" r="5" fill="${col}"/><text id="ixT" y="12" font-size="11" font-weight="700" fill="#fff" text-anchor="middle"></text></g></svg>`;
+  const stat = (l, x, c2) => `<div style="flex:1"><div class="sub" style="font-size:11.5px">${l}</div><div class="b" style="${c2 ? "color:" + c2 : ""}">${x}</div></div>`;
+  box.innerHTML = `<div class="card"><div class="sub">${IDX.find(x => x[0] === sym)[1]}</div><div class="b" style="font-size:28px">${fmt(last)}</div>
+    <div class="b" style="color:${ch >= 0 ? "#F04452" : "#3182F6"}">${label} 동안 ${ch >= 0 ? "+" : ""}${ch.toFixed(1)}%</div>${svg}
+    <div style="display:flex;margin-top:10px">${stat("기간 최고", fmt(hi))}${stat("기간 최저", fmt(lo))}${stat("최고점 대비", dd.toFixed(1) + "%", dd < -10 ? "#3182F6" : "")}</div>
+    <div class="sub" style="font-size:11px;margin-top:6px">차트를 누른 채 움직이면 그날 값이 보여요</div></div>`;
+  const el = $("#ixSvg"), hair = $("#ixHair");
+  const show = e => { const r = el.getBoundingClientRect(), px = ((e.touches ? e.touches[0].clientX : e.clientX) - r.left) / r.width * W;
+    const i = Math.max(0, Math.min(v.length - 1, Math.round((px - L) / (W - L - R) * (v.length - 1)))); hair.style.display = "";
+    $("#ixL").setAttribute("x1", X(i)); $("#ixL").setAttribute("x2", X(i)); $("#ixC").setAttribute("cx", X(i)); $("#ixC").setAttribute("cy", Y(v[i]));
+    const k = new Date(pts[i][0] * 1000 + 9 * 3600_000); const t = $("#ixT"); t.setAttribute("x", Math.min(Math.max(X(i), 80), W - R - 40));
+    t.textContent = `${k.getUTCFullYear()}.${String(k.getUTCMonth() + 1).padStart(2, "0")}.${String(k.getUTCDate()).padStart(2, "0")}  ${fmt(v[i])}`; e.preventDefault?.(); };
+  const hide = () => hair.style.display = "none";
+  el.addEventListener("touchstart", show, { passive: false }); el.addEventListener("touchmove", show, { passive: false }); el.addEventListener("touchend", hide);
+  el.addEventListener("mousemove", show); el.addEventListener("mouseleave", hide);
+}
 async function renderSignals() {
   setHeader("🚦 매수 타이밍 신호", true);
   const [sym, , label, us] = MARKETS[sigMarket];
