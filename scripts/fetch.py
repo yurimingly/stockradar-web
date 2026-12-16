@@ -1612,7 +1612,7 @@ MONTHS_EN = {m: i for i, m in enumerate(["January", "February", "March", "April"
 def do_fomc():
     out_p = path("fomc.json")
     old = load(out_p, {}) or {}
-    if old.get("at") and NOW - old["at"] / 1000 < 12 * 3600 and old.get("v") == 2 and os.path.exists(path("rates.json")): return old
+    if old.get("at") and NOW - old["at"] / 1000 < 12 * 3600 and old.get("v") == 1: return old
     from zoneinfo import ZoneInfo
     import datetime as dt
     meets = []
