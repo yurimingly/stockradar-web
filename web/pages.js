@@ -519,6 +519,13 @@ function spark(sp, color) {
   const pts = sp.map((v, i) => `${(i / (sp.length - 1) * W).toFixed(1)},${(2 + (1 - (v - lo) / (hi - lo || 1)) * (Hh - 4)).toFixed(1)}`).join(" ");
   return `<svg class="spark" viewBox="0 0 ${W} ${Hh}"><polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.6"/></svg>`;
 }
+// 52주 저점 신호등: 52주 최저가에서 몇 % 위인지 → [2, %] 3% 안(🔴), [1, %] 10% 안(🟡), null 아님. ETF 제외
+function lowLevel(st) {
+  if (st.etf) return null;
+  const q = Q[st.t]; if (!q || !(q.low52 > 0) || !(q.high52 > q.low52) || !(q.price > 0)) return null;
+  const up = (q.price / q.low52 - 1) * 100;
+  return up <= 3 ? [2, up] : up <= 10 ? [1, up] : null;
+}
 function homeRow(st, secName, badge, badgeColor, badge2, rank) {
   const q = Q[st.t];
   if (!badge && H.tab !== -3) {
@@ -529,7 +536,7 @@ function homeRow(st, secName, badge, badgeColor, badge2, rank) {
   }
   const sp = shownPct(q || {}), mp = monthPct(q), ex = extLine(q);
   return `<div class="srow" data-sym="${esc(st.t)}">
-    <div class="grow" style="min-width:0"><div class="nm">${rank ? `<span class="rk">${rank}</span>` : ""}${esc(st.t)}${S.favs.has(st.t) ? " ★" : ""}${st.etf ? ` <span class="etfTag">ETF</span>` : ""}</div><div class="tk">${esc(st.ko)}${indOf(st.t) ? " · " + esc(indOf(st.t)) : ""}${secName ? " · " + esc(secName) : ""}</div>
+    <div class="grow" style="min-width:0"><div class="nm">${rank ? `<span class="rk">${rank}</span>` : ""}${esc(st.t)}${S.favs.has(st.t) ? " ★" : ""}${st.etf ? ` <span class="etfTag">ETF</span>` : ""}${(lv => lv ? ` <span class="etfTag" style="color:${lv[0] === 2 ? "#FCA5A5" : "#FCD34D"};background:${lv[0] === 2 ? "#4A1D1D" : "#4A3A12"}">${lv[0] === 2 ? "🔴 52주 저점" : "🟡 저점 근처"}</span>` : "")(lowLevel(st))}</div><div class="tk">${esc(st.ko)}${indOf(st.t) ? " · " + esc(indOf(st.t)) : ""}${secName ? " · " + esc(secName) : ""}</div>
       ${badge ? `<div class="small b ell" style="color:${badgeColor};margin-top:2px">${esc(badge)}</div>` : ""}${badge2 ? `<div class="sub ell2" style="margin-top:2px">${esc(badge2)}</div>` : ""}</div>
     ${spark(q?.sp, mp == null ? "#8B8FA3" : mp >= 0 ? "#22C55E" : "#EF4444")}
     <div style="width:92px;text-align:right;flex:none"><div class="b">${q ? money(q.price, st.t) : "—"}</div>
@@ -1261,6 +1268,7 @@ const STUDY = t => ({
   compare: ["⚖️", "종목 비교 (PER·PBR·성장률…)", "go:compare/" + (t >= 0 ? t : -2) + "/0"],
   discover: ["🔭", "종목 발굴 (화제·스크리너·전문가)", "go:discover"],
   index: ["📈", "지수 차트 (나스닥·S&P·코스피, 10년)", "go:index"],
+  lows: ["📉", "52주 저점 근처 종목 (신호등)", "go:lows"],
   signals: ["🚦", "매수 타이밍 신호 (공포지수·VIX·RSI)", "go:signals"],
   screener: ["🟢", "매수 신호 많은 종목", "go:screener"],
   econ: ["📅", "경제 캘린더 (CPI·고용·금리 발표)", "go:econ"],
@@ -1332,6 +1340,7 @@ async function render(force) {
     case "detail": return renderDetail(r.sym, force);
     case "signals": return renderSignals(force);
     case "index": return renderIndex();
+    case "lows": return renderLows();
     case "settings": return renderSettings();
     case "compare": return renderCompare(a);
     case "discover": return renderDiscover();
@@ -1948,4 +1957,23 @@ async function renderDirection(sym, ko, f, force) {
     { type: "OBJECT", properties: { oneLine: { type: "STRING" }, now: { type: "ARRAY", items: { type: "STRING" } }, next: { type: "ARRAY", items: { type: "STRING" } }, risk: { type: "ARRAY", items: { type: "STRING" } } }, required: ["oneLine", "now", "next", "risk"] }, 0.2);
   if (!out) { el.innerHTML = cached ? "" : `AI 정리를 못 했어요 (무료 한도를 다 썼거나 키 문제). 내일 다시 시도해 주세요.`; if (cached) show(cached); return; }
   const d = { ...out, at: Date.now() }; LS.set(ck, d); show(d);
+}
+
+// 📉 52주 저점 근처 — 내 섹터 종목 중 52주 최저가에 가까운 순
+async function renderLows() {
+  setHeader("📉 52주 저점 근처", true);
+  $("#app").innerHTML = `<div class="sub">불러오는 중…</div>`;
+  if (!Object.keys(Q).length) await refreshQuotes();
+  const seen = new Set(), hits = [];
+  for (const sec of S.sectors) for (const st of sec.stocks) { if (seen.has(st.t)) continue; seen.add(st.t); const lv = lowLevel(st); if (lv) hits.push([st, sec.name, lv]); }
+  hits.sort((a, b) => a[2][1] - b[2][1]);
+  let h = `<div class="sub" style="margin-bottom:10px">🔴 52주 최저가에서 3% 안 · 🟡 10% 안 — 싸 보여도 계속 빠지는 중일 수 있어요</div>`;
+  if (!hits.length) h += `<div class="card sub">지금 52주 저점 근처인 종목이 없어요.</div>`;
+  for (const [lv, title] of [[2, "🔴 바로 52주 저점 (3% 안)"], [1, "🟡 저점 근처 (3~10%)"]]) {
+    const g = hits.filter(x => x[2][0] === lv); if (!g.length) continue;
+    h += `<div class="b" style="margin:8px 0 6px">${title} · ${g.length}개</div>` + g.map(([st, sec, l]) => { const q = Q[st.t];
+      return homeRow(st, sec, `저점에서 +${l[1].toFixed(1)}% · 52주 고점 대비 ${((q.price / q.high52 - 1) * 100).toFixed(0)}%`, lv === 2 ? "#FCA5A5" : "#FCD34D"); }).join("");
+  }
+  $("#app").innerHTML = h;
+  $("#app").querySelectorAll(".srow").forEach(el => bindRow(el));
 }
