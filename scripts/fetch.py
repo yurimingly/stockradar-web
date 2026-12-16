@@ -1657,7 +1657,7 @@ def do_fomc():
 def do_hikes():
     out_p = path("hikes.json")
     old = load(out_p, {}) or {}
-    if old.get("at") and NOW - old["at"] / 1000 < 12 * 3600 and old.get("v") == 1: return old
+    if old.get("at") and NOW - old["at"] / 1000 < 12 * 3600 and old.get("v") == 2 and os.path.exists(path("rates.json")): return old
     if not FRED_KEY: return old
     import datetime as dt
     D = dt.date.fromisoformat
