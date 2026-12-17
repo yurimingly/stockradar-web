@@ -1657,7 +1657,7 @@ def do_fomc():
 def do_hikes():
     out_p = path("hikes.json")
     old = load(out_p, {}) or {}
-    if old.get("at") and NOW - old["at"] / 1000 < 12 * 3600 and old.get("v") == 2 and os.path.exists(path("rates.json")): return old
+    if old.get("at") and NOW - old["at"] / 1000 < 12 * 3600 and old.get("v") == 3 and os.path.exists(path("rates.json")): return old
     if not FRED_KEY: return old
     import datetime as dt
     D = dt.date.fromisoformat
@@ -1672,7 +1672,7 @@ def do_hikes():
         if pv is None or abs(v - pv) > 1e-9: steps.append([d, v])
         pv = v
     steps.append([rate[-1][0], rate[-1][1]])
-    save(path("rates.json"), {"at": int(NOW * 1000), "us": steps})
+    save(path("rates.json"), {"at": int(NOW * 1000), "us": steps, "kr": kr_rate_steps()})
     # 금리가 바뀐 날만 뽑아서 '첫 인상' 찾기: 직전 변경이 인하였거나, 직전 인상 뒤 1년 넘게 안 올렸으면 새 인상 사이클
     chg, prev = [], None
     for d, v in rate:
@@ -1709,7 +1709,7 @@ def do_hikes():
         events.append({"name": f"{f[:4]} 첫 인상", "d": b_d, "base": rnd(b_c), "rate0": rate_on(b_d), "pts": pts, "rate": rpts,
                        "at": {str(n): at(n) for n in (7, 30, 90, 180, 365)}, "lo": lo, "hi": hi,
                        "now": round((now_c / b_c - 1) * 100, 1), "nowDays": (D(now_d) - D(b_d)).days})
-    res = {"at": int(NOW * 1000), "v": 2, "events": events}
+    res = {"at": int(NOW * 1000), "v": 3, "events": events}
     save(out_p, res)
     print("hikes", [e["d"] for e in events])
     return res
@@ -1717,9 +1717,20 @@ def do_hikes():
 # ───────── 한국 기준금리(한국은행 금통위) 발표일 ─────────
 # 한국은행은 다음 해 일정을 10월쯤 발표함(2027년: 2026-10-29 의결). 발표는 보통 오전 10시 전후, 11시 총재 기자간담회.
 BOK = {"rate": 3.25, "asof": "2026-11-26",
-       "meetings": ["2026-08-27", "2026-10-22", "2026-11-26",
+       "meetings": ["2026-07-16", "2026-08-27", "2026-10-22", "2026-11-26",
                     "2027-01-14", "2027-02-25", "2027-04-09", "2027-05-27", "2027-07-15", "2027-08-26", "2027-10-15", "2027-11-25"],
-       "decisions": {"2026-08-27": 0.25, "2026-10-22": 0.0, "2026-11-26": 0.25}}   # 새 일정·결정이 나오면 여기만 고치면 됨
+       "decisions": {"2026-07-16": 0.25, "2026-08-27": 0.25, "2026-10-22": 0.0, "2026-11-26": 0.25}}
+# 한국은행 기준금리 바뀐 날 (한국은행 '기준금리 추이' 표 기준) — 이후 결정은 위 decisions에서 이어 붙임
+BOK_HIST = [["2015-06-11", 1.50], ["2016-06-09", 1.25], ["2017-11-30", 1.50], ["2018-11-30", 1.75], ["2019-07-18", 1.50], ["2019-10-16", 1.25],
+            ["2020-03-17", 0.75], ["2020-05-28", 0.50], ["2021-08-26", 0.75], ["2021-11-25", 1.00], ["2022-01-14", 1.25], ["2022-04-14", 1.50],
+            ["2022-05-26", 1.75], ["2022-07-13", 2.25], ["2022-08-25", 2.50], ["2022-10-12", 3.00], ["2022-11-24", 3.25], ["2023-01-13", 3.50],
+            ["2024-10-11", 3.25], ["2024-11-28", 3.00], ["2025-02-25", 2.75], ["2025-05-29", 2.50], ["2026-07-16", 2.75], ["2026-08-27", 3.00],
+            ["2026-11-26", 3.25]]
+def kr_rate_steps():
+    st = [list(x) for x in BOK_HIST]
+    for d, c in sorted(BOK["decisions"].items()):
+        if d > st[-1][0] and c: st.append([d, round(st[-1][1] + c, 2)])
+    return st   # 새 일정·결정이 나오면 여기만 고치면 됨
 def do_bok():
     import datetime as dt
     from zoneinfo import ZoneInfo
@@ -2247,8 +2258,9 @@ def main():
     except Exception as e: print("hikes fail", e)
     try: do_econ()
     except Exception as e: print('econ fail', e)
-    try: do_x()
-    except Exception as e: print('x fail', e)
+    # 미너비니 X 글 기능 끔 — X API(유료) 호출 안 함. 다시 켜려면 아래 두 줄 주석을 풀면 됨 (받아 둔 글은 history/x에 그대로 있음)
+    # try: do_x()
+    # except Exception as e: print('x fail', e)
 
     meta["updatedAt"] = int(NOW * 1000)
     save(path("meta.json"), meta)

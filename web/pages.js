@@ -557,7 +557,7 @@ function renderHome(quotesOnly, force) {
       sum = `${baseLabel(qs)} · ${H.pctMode === 0 ? "전일 대비" : "최근 1개월"} ⇄<br>평균 ${pct(avg)} · 상승 ${ps.filter(p => p > 0).length} 하락 ${ps.filter(p => p < 0).length}${divs.length ? ` · 평균 배당 ${pct1(divs.reduce((a, b) => a + b, 0) / divs.length)}` : ""}`;
       sc = cls(avg);
     }
-    html += econBannerHtml() + xBannerHtml();
+    html += econBannerHtml();   // 미너비니 새 글 배너는 끔
     html += `<div class="between" style="margin:8px 2px"><div class="small b ${sc}" id="sumLine" style="line-height:1.45">${sum}</div><button class="chip sm" id="sortBtn">${SORT_NAMES[H.sort]} ⇅</button></div>`;
     if (H.tab === -2 && !items.length) html += `<div class="sub" style="text-align:center;padding:50px 16px;font-size:14px">관심 종목이 아직 없어요.<br><br>종목을 길게 누르거나, 상세 화면의 ☆를 눌러 추가하세요.</div>`;
     let kr = items.filter(([st]) => isKr(st.t)), us = items.filter(([st]) => !isKr(st.t));
@@ -1272,7 +1272,7 @@ const STUDY = t => ({
   signals: ["🚦", "매수 타이밍 신호 (공포지수·VIX·RSI)", "go:signals"],
   screener: ["🟢", "매수 신호 많은 종목", "go:screener"],
   econ: ["📅", "경제 캘린더 (CPI·고용·금리 발표)", "go:econ"],
-  x: ["🧙", "미너비니 X 글 (지금 위험한가?)", "go:x"],
+  // x: ["🧙", "미너비니 X 글 (지금 위험한가?)", "go:x"],   // 미너비니 X 글 기능 끔
   crowd: ["🐜", "서학개미·상위 1% 고수 픽", "go:crowd"],
   news: ["📰", "뉴스·기업분석 모아보기", "go:news"],
   sp500: ["🇺🇸", "S&P 500 · 편입/퇴출", "go:sp500"],
@@ -1352,7 +1352,7 @@ async function render(force) {
     case "sectors": return renderSectors();
     case "screener": return renderScreener();
     case "econ": return renderEcon();
-    case "x": return renderX();
+    // case "x": return renderX();   // 미너비니 X 글 기능 끔
   }
   go("");
 }
@@ -1743,7 +1743,7 @@ async function applyIpos() {
   await Promise.all([loadCatalog(), loadStatic()]);
   if (!location.hash) { const last = LS.get("lastHash", ""); if (last && last !== "#/") { location.hash = last; return; } }
   render();
-  applyIpos().then(applyFill); loadEconSoon(); loadXNew(); loadInd();
+  applyIpos().then(applyFill); loadEconSoon(); /* loadXNew(); 미너비니 X 글 기능 끔 */ loadInd();
 })();
 document.addEventListener("visibilitychange", () => { if (!document.hidden && route().name === "home") refreshQuotes(false); });
 
