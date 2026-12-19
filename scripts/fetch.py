@@ -1657,7 +1657,7 @@ def do_fomc():
 def do_hikes():
     out_p = path("hikes.json")
     old = load(out_p, {}) or {}
-    if old.get("at") and NOW - old["at"] / 1000 < 12 * 3600 and old.get("v") == 3 and os.path.exists(path("rates.json")): return old
+    if old.get("at") and NOW - old["at"] / 1000 < 12 * 3600 and old.get("v") == 4 and os.path.exists(path("rates.json")): return old
     if not FRED_KEY: return old
     import datetime as dt
     D = dt.date.fromisoformat
@@ -1672,7 +1672,10 @@ def do_hikes():
         if pv is None or abs(v - pv) > 1e-9: steps.append([d, v])
         pv = v
     steps.append([rate[-1][0], rate[-1][1]])
-    save(path("rates.json"), {"at": int(NOW * 1000), "us": steps, "kr": kr_rate_steps()})
+    # 10년물 국채금리: 미국 DGS10(매일) · 한국 국고채 10년(OECD 장기금리, 매달) — 2015년부터
+    us10 = [[d, round(v, 2)] for d, v in obs("DGS10", "2015-01-01")]
+    kr10 = [[d, round(v, 2)] for d, v in obs("IRLTLT01KRM156N", "2015-01-01")]
+    save(path("rates.json"), {"at": int(NOW * 1000), "us": steps, "kr": kr_rate_steps(), "us10": us10, "kr10": kr10})
     # 금리가 바뀐 날만 뽑아서 '첫 인상' 찾기: 직전 변경이 인하였거나, 직전 인상 뒤 1년 넘게 안 올렸으면 새 인상 사이클
     chg, prev = [], None
     for d, v in rate:
@@ -1709,7 +1712,7 @@ def do_hikes():
         events.append({"name": f"{f[:4]} 첫 인상", "d": b_d, "base": rnd(b_c), "rate0": rate_on(b_d), "pts": pts, "rate": rpts,
                        "at": {str(n): at(n) for n in (7, 30, 90, 180, 365)}, "lo": lo, "hi": hi,
                        "now": round((now_c / b_c - 1) * 100, 1), "nowDays": (D(now_d) - D(b_d)).days})
-    res = {"at": int(NOW * 1000), "v": 3, "events": events}
+    res = {"at": int(NOW * 1000), "v": 4, "events": events}
     save(out_p, res)
     print("hikes", [e["d"] for e in events])
     return res
