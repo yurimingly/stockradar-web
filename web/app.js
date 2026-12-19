@@ -764,13 +764,16 @@ async function renderIndex() {
   const line = v.map((d, i) => `${X(i).toFixed(1)},${Y(d).toFixed(1)}`).join(" ");
   // 밑에: 미국 기준금리(상단) 계단선 — 위 차트와 같은 날짜 축
   const ymd = t => new Date(t * 1000).toISOString().slice(0, 10);
-  const rOf = t => { const d = ymd(t); let r = null; for (const [sd, sv] of rSteps || []) { if (sd <= d) r = sv; else break; } return r; };
-  const rv = rSteps ? pts.map(p => rOf(p[0])) : null;
+  const lastLE = (arr, t) => { const d = ymd(t); let r = null; for (const [sd, sv] of arr || []) { if (sd <= d) r = sv; else break; } return r; };
+  const rv = rSteps ? pts.map(p => lastLE(rSteps, p[0])) : null;
+  const y10s = rates?.[isKrIdx ? "kr10" : "us10"], y10 = y10s?.length ? pts.map(p => lastLE(y10s, p[0])) : null;   // 10년물 국채금리
   let rateSvg = "";
   if (rv && rv.some(x => x != null)) {
-    const RT = 228, RB = H - 8, rmx = Math.max(1, ...rv.filter(x => x != null)), RY = r => RT + (rmx - r) / rmx * (RB - RT);
+    const RT = 228, RB = H - 8, rmx = Math.max(1, ...rv.filter(x => x != null), ...(y10 || []).filter(x => x != null)), RY = r => RT + (rmx - r) / rmx * (RB - RT);
     let pth = ""; rv.forEach((r, i) => { if (r == null) return; pth += (pth ? ` L${X(i).toFixed(1)},${RY(i && rv[i - 1] != null ? rv[i - 1] : r).toFixed(1)} L` : "M") + `${X(i).toFixed(1)},${RY(r).toFixed(1)}`; });
-    rateSvg = `<text x="${L}" y="${RT - 8}" font-size="10" fill="#8B8FA3">${rLabel} ${rv.at(-1)?.toFixed(2)}%</text>` +
+    const y10p = y10 ? y10.map((r, i) => r == null ? null : `${X(i).toFixed(1)},${RY(r).toFixed(1)}`).filter(Boolean).join(" ") : "";
+    rateSvg = `<text x="${L}" y="${RT - 8}" font-size="10" fill="#F59E0B">━ ${rLabel} ${rv.at(-1)?.toFixed(2)}%</text>` +
+      (y10 ? `<text x="${L + 150}" y="${RT - 8}" font-size="10" fill="#22D3EE">━ 10년물 국채 ${y10.at(-1)?.toFixed(2)}%</text><polyline points="${y10p}" fill="none" stroke="#22D3EE" stroke-width="1.5"/>` : "") +
       [0, rmx / 2, rmx].map(r => `<line x1="${L}" x2="${W - R}" y1="${RY(r)}" y2="${RY(r)}" stroke="#2c2f3b"/><text x="${W - R + 4}" y="${RY(r) + 3}" font-size="9" fill="#8B8FA3">${r.toFixed(1)}%</text>`).join("") +
       `<path d="${pth}" fill="none" stroke="#F59E0B" stroke-width="1.8"/>`;
   }
@@ -789,8 +792,8 @@ async function renderIndex() {
   const show = e => { const r = el.getBoundingClientRect(), px = ((e.touches ? e.touches[0].clientX : e.clientX) - r.left) / r.width * W;
     const i = Math.max(0, Math.min(v.length - 1, Math.round((px - L) / (W - L - R) * (v.length - 1)))); hair.style.display = "";
     $("#ixL").setAttribute("x1", X(i)); $("#ixL").setAttribute("x2", X(i)); $("#ixC").setAttribute("cx", X(i)); $("#ixC").setAttribute("cy", Y(v[i]));
-    const k = new Date(pts[i][0] * 1000 + 9 * 3600_000); const t = $("#ixT"); t.setAttribute("x", Math.min(Math.max(X(i), 80), W - R - 40));
-    t.textContent = `${k.getUTCFullYear()}.${String(k.getUTCMonth() + 1).padStart(2, "0")}.${String(k.getUTCDate()).padStart(2, "0")}  ${fmt(v[i])}${rv?.[i] != null ? "  · 금리 " + rv[i].toFixed(2) + "%" : ""}`; e.preventDefault?.(); };
+    const k = new Date(pts[i][0] * 1000 + 9 * 3600_000); const t = $("#ixT"); t.setAttribute("x", W / 2 - 10);
+    t.textContent = `${k.getUTCFullYear()}.${String(k.getUTCMonth() + 1).padStart(2, "0")}.${String(k.getUTCDate()).padStart(2, "0")}  ${fmt(v[i])}${rv?.[i] != null ? "  · 금리 " + rv[i].toFixed(2) + "%" : ""}${y10?.[i] != null ? " · 10년물 " + y10[i].toFixed(2) + "%" : ""}`; e.preventDefault?.(); };
   const hide = () => hair.style.display = "none";
   el.addEventListener("touchstart", show, { passive: false }); el.addEventListener("touchmove", show, { passive: false }); el.addEventListener("touchend", hide);
   el.addEventListener("mousemove", show); el.addEventListener("mouseleave", hide);
