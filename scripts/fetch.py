@@ -1717,6 +1717,37 @@ def do_hikes():
     print("hikes", [e["d"] for e in events])
     return res
 
+# ───────── 💵 채권 페이지: 국채·회사채 금리 + 채권 ETF 가격 (6시간마다) ─────────
+BOND_ETF = [("SHY", "미국 단기국채 1~3년", "us"), ("IEF", "미국 중기국채 7~10년", "us"), ("TLT", "미국 장기국채 20년+", "us"),
+            ("LQD", "미국 우량 회사채", "us"), ("VCIT", "미국 중기 회사채", "us"), ("HYG", "미국 하이일드(투기등급) 회사채", "us"),
+            ("305080.KS", "TIGER 미국채10년선물", "kr"), ("453850.KS", "ACE 미국30년국채액티브(H)", "kr"),
+            ("439870.KS", "KODEX 국고채30년액티브", "kr"), ("148070.KS", "국고채10년 ETF", "kr")]
+def do_bonds():
+    out_p = path("bonds.json"); old = load(out_p, {}) or {}
+    if old.get("at") and NOW - old["at"] / 1000 < 6 * 3600 and old.get("v") == 1: return old
+    if not FRED_KEY: return old
+    import datetime as dt
+    start = (dt.date.today() - dt.timedelta(days=400)).isoformat()
+    def ser(sid):
+        j = fred("series/observations", series_id=sid, observation_start=start) or {}
+        o = [(x["date"], float(x["value"])) for x in j.get("observations", []) if x["value"] not in (".", "")]
+        if not o: return None
+        d0, v0 = o[-1]
+        ago = lambda days: next((v for d, v in reversed(o) if d <= (dt.date.fromisoformat(d0) - dt.timedelta(days=days)).isoformat()), None)
+        return {"d": d0, "v": round(v0, 2), "m1": ago(30), "y1": ago(365)}
+    res = {"at": int(NOW * 1000), "v": 1,
+           "us": {k: ser(sid) for k, sid in [("3개월", "DGS3MO"), ("2년", "DGS2"), ("10년", "DGS10"), ("30년", "DGS30")]},
+           "kr10": ser("IRLTLT01KRM156N"),
+           "corp": {k: ser(sid) for k, sid in [("AAA", "BAMLC0A1CAAAEY"), ("AA", "BAMLC0A2CAAEY"), ("A", "BAMLC0A3CAEY"), ("BBB", "BAMLC0A4CBBBEY"), ("하이일드", "BAMLH0A0HYM2EY")]},
+           "etf": []}
+    for sym, ko, mk in BOND_ETF:
+        c = chart(sym, "1y", "1d")
+        cl = [x for x in (c or {}).get("c", []) if x]
+        if len(cl) < 20: continue
+        res["etf"].append({"t": sym, "ko": ko, "mk": mk, "price": rnd(cl[-1]), "y1": round((cl[-1] / cl[0] - 1) * 100, 1)})
+    save(out_p, res); print("bonds", len(res["etf"]))
+    return res
+
 # ───────── 한국 기준금리(한국은행 금통위) 발표일 ─────────
 # 한국은행은 다음 해 일정을 10월쯤 발표함(2027년: 2026-10-29 의결). 발표는 보통 오전 10시 전후, 11시 총재 기자간담회.
 BOK = {"rate": 3.25, "asof": "2026-11-26",
@@ -2257,6 +2288,8 @@ def main():
     except Exception as e: print("dcf fail", e)
     try: do_signals(stocks, q)
     except Exception as e: print('signals fail', e)
+    try: do_bonds()
+    except Exception as e: print("bonds fail", e)
     try: do_hikes()
     except Exception as e: print("hikes fail", e)
     try: do_econ()
