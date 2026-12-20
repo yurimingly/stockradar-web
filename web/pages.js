@@ -540,7 +540,7 @@ function homeRow(st, secName, badge, badgeColor, badge2, rank) {
       ${badge ? `<div class="small b ell" style="color:${badgeColor};margin-top:2px">${esc(badge)}</div>` : ""}${badge2 ? `<div class="sub ell2" style="margin-top:2px">${esc(badge2)}</div>` : ""}</div>
     ${spark(q?.sp, mp == null ? "#8B8FA3" : mp >= 0 ? "#22C55E" : "#EF4444")}
     <div style="width:92px;text-align:right;flex:none"><div class="b">${q ? money(q.price, st.t) : "—"}</div>
-      ${q ? `<span class="pill" data-tg="1" style="background:${H.pctMode === 1 ? (sp >= 0 ? "#3182F6" : "#1E3A8A") : sp >= 0 ? "var(--green)" : "var(--red)"}">${pct(sp)}</span>` : ""}${ex ? `<div class="small b ${ex[1]}" style="margin-top:3px">${ex[0]}</div>` : ""}</div></div>`;
+      ${q ? `<span class="pill" data-tg="1" style="background:${H.pctMode === 1 ? (sp >= 0 ? "#3182F6" : "#EC4899") : sp >= 0 ? "var(--green)" : "var(--red)"}">${pct(sp)}</span>` : ""}${ex ? `<div class="small b ${ex[1]}" style="margin-top:3px">${ex[0]}</div>` : ""}</div></div>`;
 }
 function renderHome(quotesOnly, force) {
   setHeader("StockRadar", false);
@@ -1980,6 +1980,25 @@ async function renderLows() {
   $("#app").querySelectorAll(".srow").forEach(el => bindRow(el));
 }
 
+// 채권 금리 추이 그래프 — 미국채 2·10·30년, 회사채 AA·BBB, 국고채 10년 (주간 값)
+var bondRange = 1;
+function bondChartHtml(b) {
+  const S0 = [["미국채 2년", b.us?.["2년"], "#F59E0B"], ["미국채 10년", b.us?.["10년"], "#22D3EE"], ["미국채 30년", b.us?.["30년"], "#A78BFA"],
+    ["회사채 AA", b.corp?.AA, "#34D399"], ["회사채 BBB", b.corp?.BBB, "#F472B6"], ["국고채 10년", b.kr10, "#F87171"]].filter(x => x[1]?.h?.length);
+  if (!S0.length) return "";
+  const from = new Date(Date.now() - bondRange * 365.25 * 86400_000).toISOString().slice(0, 10), to = new Date().toISOString().slice(0, 10);
+  const ser = S0.map(([n, o, c]) => [n, o.h.filter(p => p[0] >= from), c]).filter(x => x[1].length > 1);
+  const vs = ser.flatMap(x => x[1].map(p => p[1])), lo = Math.floor(Math.min(...vs) * 2) / 2, hi = Math.ceil(Math.max(...vs) * 2) / 2;
+  const W = 340, H = 200, L = 4, R = 36, T = 8, B = H - 18, t0 = Date.parse(from), t1 = Date.parse(to);
+  const X = d => L + (Date.parse(d) - t0) / (t1 - t0) * (W - L - R), Y = v => T + (hi - v) / (hi - lo || 1) * (B - T);
+  let g = ""; for (let k = 0; k <= 4; k++) { const v = lo + (hi - lo) * k / 4; g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#2c2f3b"/><text x="${W - R + 3}" y="${Y(v) + 3}" font-size="9" fill="#8B8FA3">${v.toFixed(1)}%</text>`; }
+  const yr = d => d.slice(0, bondRange > 1 ? 4 : 7).replace("-", ".");
+  g += [from, new Date((t0 + t1) / 2).toISOString().slice(0, 10), to].map((d, i) => `<text x="${[L + 22, (L + W - R) / 2, W - R - 22][i]}" y="${H - 4}" font-size="9" fill="#8B8FA3" text-anchor="middle">${yr(d)}</text>`).join("");
+  g += ser.map(([n, h, c]) => `<polyline fill="none" stroke="${c}" stroke-width="1.7" points="${h.map(p => X(p[0]).toFixed(1) + "," + Y(p[1]).toFixed(1)).join(" ")}"/>`).join("");
+  const chips = [[1, "1년"], [3, "3년"], [5, "5년"]].map(([k, l]) => `<button class="chip sm ${k === bondRange ? "on" : ""}" data-br="${k}">${l}</button>`).join("");
+  const legend = ser.map(([n, h, c]) => { const d = h.at(-1)[1] - h[0][1]; return `<div class="between" style="padding:3px 0"><span><span style="color:${c}">━</span> ${n}</span><span class="small"><b>${h.at(-1)[1].toFixed(2)}%</b> <span style="color:${d > 0 ? "#F04452" : "#3182F6"}">${(d >= 0 ? "+" : "") + d.toFixed(2)}%p</span></span></div>`; }).join("");
+  return `<div class="card" id="bondChart"><div class="between"><div class="b ac">📈 금리 추이</div><div class="chips">${chips}</div></div><svg viewBox="0 0 ${W} ${H}" style="width:100%;display:block;margin-top:6px">${g}</svg>${legend}<div class="sub" style="font-size:11px;margin-top:4px">오른쪽 %p = 이 기간 동안 바뀐 폭 · 금리가 오르면 채권값은 내려요</div></div>`;
+}
 // 💵 채권 — 지금 금리(미국채·한국채), 회사채 등급별·빅테크, 채권 ETF, 사는 법
 async function renderBonds() {
   setHeader("💵 채권", true);
@@ -1991,6 +2010,7 @@ async function renderBonds() {
   const card = (title, inner, sub) => `<div class="card"><div class="b ac">${title}</div>${sub ? `<div class="sub" style="font-size:11.5px;margin-bottom:4px">${sub}</div>` : ""}${inner}</div>`;
   let h = card("📊 지금 국채 금리", ["3개월", "2년", "10년", "30년"].map(k => line("🇺🇸 미국채 " + k, b.us?.[k])).join("") +
     (b.kr10 ? line("🇰🇷 국고채 10년", b.kr10, "매달 1번 나오는 값 · " + b.kr10.d.slice(0, 7)) : ""), "오른쪽 작은 숫자 = 한 달 전보다 몇 %p 바뀌었는지");
+  h += bondChartHtml(b);
   h += card("🏢 미국 회사채 (신용등급별 평균)", [["AAA", "최우량"], ["AA", "우량"], ["A", "양호"], ["BBB", "투자등급 끝"], ["하이일드", "투기등급 (BB 이하)"]].map(([k, d]) => line(k, b.corp?.[k], d)).join(""));
   h += card("💻 빅테크 회사채", [["마이크로소프트", "AAA", "AAA"], ["애플", "AA+", "AA"], ["알파벳(구글)", "AA+", "AA"], ["아마존", "AA", "AA"], ["메타", "AA-", "AA"], ["오라클", "BBB-", "BBB"]]
     .map(([n, r, k]) => line(`${n} · ${r}`, b.corp?.[k], n === "오라클" ? "AI 투자로 빚이 늘어 실제론 평균보다 훨씬 높게 거래" : "")).join(""), "S&P 신용등급 · 수익률은 같은 등급 회사채 평균(대략)");
@@ -2000,4 +2020,5 @@ async function renderBonds() {
     ["③ 개인투자용 국채", "정부가 매달 청약을 받아요(10·20년). 만기까지 들고 있으면 가산금리와 분리과세 혜택."]].map(([a, d]) => `<div class="b" style="margin-top:6px">${a}</div><div class="sub">${d}</div>`).join("") +
     `<div style="margin-top:10px">금리가 내리면 채권값은 올라요 — 장기채(TLT 등)는 많이, 단기채(SHY 등)는 조금 움직여요.</div><div class="sub" style="font-size:11.5px;margin-top:6px">세금: 직접 산 채권 이자 15.4% · 해외상장 ETF 매매차익 22%</div>`);
   $("#app").innerHTML = h;
+  $("#app").querySelectorAll("[data-br]").forEach(x => x.onclick = () => { bondRange = +x.dataset.br; renderBonds(); });
 }
