@@ -1980,6 +1980,28 @@ async function renderLows() {
   $("#app").querySelectorAll(".srow").forEach(el => bindRow(el));
 }
 
+// 그래프를 누른 채(마우스면 올려서) 움직이면 그 날짜의 각 선 값을 보여줌 — 채권·환율 그래프 공용
+var HOV = {};
+function hoverAttach(id) {
+  const svg = document.getElementById(id), d = HOV[id]; if (!svg || !d) return;
+  const { W, L, R, T, B, t0, t1, ser, Y, fmt } = d, NS = "http://www.w3.org/2000/svg";
+  const g = document.createElementNS(NS, "g"); g.style.display = "none"; svg.appendChild(g);
+  const show = e => {
+    const r = svg.getBoundingClientRect(), px = Math.min(Math.max(((e.touches ? e.touches[0].clientX : e.clientX) - r.left) / r.width * W, L), W - R);
+    const td = t0 + (px - L) / (W - L - R) * (t1 - t0);
+    const rows = ser.map(([n, h, c]) => { let best = h[0]; for (const p of h) if (Math.abs(Date.parse(p[0]) - td) < Math.abs(Date.parse(best[0]) - td)) best = p; return [n, best, c]; });
+    const X = d0 => L + (Date.parse(d0) - t0) / (t1 - t0) * (W - L - R);
+    const lines = [[rows[0][1][0].replace(/-/g, "."), "#fff"], ...rows.map(([n, p, c]) => [(ser.length > 1 ? n + " " : "") + fmt(p[1]), c])];
+    const bw = Math.max(...lines.map(l => l[0].length)) * 5.6 + 14, bh = lines.length * 13 + 6, bx = px > W / 2 ? Math.max(L, px - bw - 6) : Math.min(px + 6, W - R - bw);
+    g.innerHTML = `<line x1="${px}" x2="${px}" y1="${T}" y2="${B}" stroke="#6B7280"/>` + rows.map(([, p, c]) => `<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="3.5" fill="${c}"/>`).join("") +
+      `<rect x="${bx}" y="${T}" width="${bw}" height="${bh}" rx="6" fill="#1F2230" fill-opacity=".92"/>` + lines.map(([t, c], i) => `<text x="${bx + 7}" y="${T + 13 * (i + 1)}" font-size="10" font-weight="700" fill="${c}">${t}</text>`).join("");
+    g.style.display = ""; e.preventDefault?.();
+  };
+  const hide = () => g.style.display = "none";
+  svg.style.touchAction = "none";
+  svg.addEventListener("touchstart", show, { passive: false }); svg.addEventListener("touchmove", show, { passive: false }); svg.addEventListener("touchend", hide);
+  svg.addEventListener("mousemove", show); svg.addEventListener("mouseleave", hide);
+}
 // 채권 금리 추이 그래프 — 미국채 2·10·30년, 회사채 AA·BBB, 국고채 10년 (주간 값)
 var bondRange = 10;
 function bondChartHtml(b) {
@@ -1997,7 +2019,8 @@ function bondChartHtml(b) {
   g += ser.map(([n, h, c]) => `<polyline fill="none" stroke="${c}" stroke-width="1.7" points="${h.map(p => X(p[0]).toFixed(1) + "," + Y(p[1]).toFixed(1)).join(" ")}"/>`).join("");
   const chips = [[1, "1년"], [3, "3년"], [5, "5년"], [10, "10년"]].map(([k, l]) => `<button class="chip sm ${k === bondRange ? "on" : ""}" data-br="${k}">${l}</button>`).join("");
   const legend = ser.map(([n, h, c]) => { const d = h.at(-1)[1] - h[0][1]; return `<div class="between" style="padding:3px 0"><span><span style="color:${c}">━</span> ${n}</span><span class="small"><b>${h.at(-1)[1].toFixed(2)}%</b> <span style="color:${d > 0 ? "#F04452" : "#3182F6"}">${(d >= 0 ? "+" : "") + d.toFixed(2)}%p</span></span></div>`; }).join("");
-  return `<div class="card" id="bondChart"><div class="between"><div class="b ac">📈 금리 추이</div><div class="chips">${chips}</div></div><svg viewBox="0 0 ${W} ${H}" style="width:100%;display:block;margin-top:6px">${g}</svg>${legend}<div class="sub" style="font-size:11px;margin-top:4px">오른쪽 %p = 이 기간 동안 바뀐 폭 · 금리가 오르면 채권값은 내려요</div></div>`;
+  HOV.bondSvg = { W, L, R, T, B, t0, t1, ser, Y, fmt: v => v.toFixed(2) + "%" };
+  return `<div class="card" id="bondChart"><div class="between"><div class="b ac">📈 금리 추이</div><div class="chips">${chips}</div></div><svg id="bondSvg" viewBox="0 0 ${W} ${H}" style="width:100%;display:block;margin-top:6px">${g}</svg>${legend}<div class="sub" style="font-size:11px;margin-top:4px">오른쪽 %p = 이 기간 동안 바뀐 폭 · 금리가 오르면 채권값은 내려요</div></div>`;
 }
 // 💱 달러채권·환율 — 원/달러 환율 그래프(10년 평균선), 비싼지 싼지 신호등, 원화 기준 성적, 환율별 예시
 var fxRange = 10;
@@ -2018,10 +2041,11 @@ function fxHtml(b) {
   const krw = ief && fy1 != null ? ((1 + ief.y1 / 100) * (1 + fy1 / 100) - 1) * 100 : null;
   const y = b.us?.["10년"]?.v ?? 5, sc = f => ((1 + y / 100) * (1 + f / 100) - 1) * 100;
   const c = v => v >= 0 ? "#F04452" : "#3182F6", f1 = v => (v >= 0 ? "+" : "") + v.toFixed(1) + "%";
+  HOV.fxSvg = { W, L, R, T, B, t0, t1, ser: [["환율", h, "#FBBF24"]], Y, fmt: v => Math.round(v).toLocaleString() + "원" };
   return `<div class="card"><div class="between"><div class="b ac">💱 달러채권 · 환율</div><div class="chips">${chips}</div></div>
     <div class="between" style="margin-top:6px"><div><div class="b" style="font-size:22px">${fx.v.toLocaleString(undefined, { maximumFractionDigits: 1 })}원</div><div class="sub" style="font-size:11.5px">1달러 · ${fx.d}</div></div>
     <div style="text-align:right"><div class="b" style="color:${sig[2]}">${sig[0]} ${sig[1]}</div><div class="sub" style="font-size:11.5px">10년 중 ${Math.round(rank * 100)}% 위치</div></div></div>
-    <svg viewBox="0 0 ${W} ${H}" style="width:100%;display:block;margin-top:6px">${g}</svg>
+    <svg id="fxSvg" viewBox="0 0 ${W} ${H}" style="width:100%;display:block;margin-top:6px">${g}</svg>
     ${krw != null ? `<div class="between" style="padding:6px 0;border-top:1px solid var(--line);margin-top:6px"><span>최근 1년 미국 중기국채(IEF)</span><span class="small">달러 <b style="color:${c(ief.y1)}">${f1(ief.y1)}</b> · 환율 <b style="color:${c(fy1)}">${f1(fy1)}</b> → 원화 <b style="color:${c(krw)}">${f1(krw)}</b></span></div>` : ""}
     <div class="sub" style="font-size:12px;margin-top:6px">달러채권 1년(금리 ${y.toFixed(1)}%) 들고 있을 때 원화 기준</div>
     ${[[-10, "환율 10% 내리면"], [0, "환율 그대로"], [10, "환율 10% 오르면"]].map(([f, l]) => `<div class="between" style="padding:3px 0"><span>${l}</span><b style="color:${c(sc(f))}">${f1(sc(f))}</b></div>`).join("")}</div>`;
@@ -2050,4 +2074,5 @@ async function renderBonds() {
   $("#app").innerHTML = h;
   $("#app").querySelectorAll("[data-br]").forEach(x => x.onclick = () => { bondRange = +x.dataset.br; renderBonds(); });
   $("#app").querySelectorAll("[data-fr]").forEach(x => x.onclick = () => { fxRange = +x.dataset.fr; renderBonds(); });
+  hoverAttach("bondSvg"); hoverAttach("fxSvg");
 }
