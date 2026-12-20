@@ -540,7 +540,7 @@ function homeRow(st, secName, badge, badgeColor, badge2, rank) {
       ${badge ? `<div class="small b ell" style="color:${badgeColor};margin-top:2px">${esc(badge)}</div>` : ""}${badge2 ? `<div class="sub ell2" style="margin-top:2px">${esc(badge2)}</div>` : ""}</div>
     ${spark(q?.sp, mp == null ? "#8B8FA3" : mp >= 0 ? "#22C55E" : "#EF4444")}
     <div style="width:92px;text-align:right;flex:none"><div class="b">${q ? money(q.price, st.t) : "—"}</div>
-      ${q ? `<span class="pill" data-tg="1" style="background:${sp >= 0 ? "var(--green)" : "var(--red)"}">${pct(sp)}</span>` : ""}${ex ? `<div class="small b ${ex[1]}" style="margin-top:3px">${ex[0]}</div>` : ""}</div></div>`;
+      ${q ? `<span class="pill" data-tg="1" style="background:${H.pctMode === 1 ? (sp >= 0 ? "#3182F6" : "#1E3A8A") : sp >= 0 ? "var(--green)" : "var(--red)"}">${pct(sp)}</span>` : ""}${ex ? `<div class="small b ${ex[1]}" style="margin-top:3px">${ex[0]}</div>` : ""}</div></div>`;
 }
 function renderHome(quotesOnly, force) {
   setHeader("StockRadar", false);
@@ -555,7 +555,7 @@ function renderHome(quotesOnly, force) {
       const ps = qs.map(shownPct), avg = ps.reduce((a, b) => a + b, 0) / ps.length;
       const divs = H.tab >= 0 && S.sectors[H.tab].name.includes("배당") ? items.map(([st]) => divYield(st.t)).filter(d => d > 0) : [];
       sum = `${baseLabel(qs)} · ${H.pctMode === 0 ? "전일 대비" : "최근 1개월"} ⇄<br>평균 ${pct(avg)} · 상승 ${ps.filter(p => p > 0).length} 하락 ${ps.filter(p => p < 0).length}${divs.length ? ` · 평균 배당 ${pct1(divs.reduce((a, b) => a + b, 0) / divs.length)}` : ""}`;
-      sc = cls(avg);
+      sc = H.pctMode === 1 ? "mon" : cls(avg);   // 최근 1개월 보기는 파란색으로 구분
     }
     html += econBannerHtml();   // 미너비니 새 글 배너는 끔
     html += `<div class="between" style="margin:8px 2px"><div class="small b ${sc}" id="sumLine" style="line-height:1.45">${sum}</div><button class="chip sm" id="sortBtn">${SORT_NAMES[H.sort]} ⇅</button></div>`;
