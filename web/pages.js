@@ -1269,6 +1269,7 @@ const STUDY = t => ({
   discover: ["🔭", "종목 발굴 (화제·스크리너·전문가)", "go:discover"],
   index: ["📈", "지수 차트 (나스닥·S&P·코스피, 10년)", "go:index"],
   lows: ["📉", "52주 저점 근처 종목 (신호등)", "go:lows"],
+  bonds: ["💵", "채권 (금리·회사채·사는 법)", "go:bonds"],
   signals: ["🚦", "매수 타이밍 신호 (공포지수·VIX·RSI)", "go:signals"],
   screener: ["🟢", "매수 신호 많은 종목", "go:screener"],
   econ: ["📅", "경제 캘린더 (CPI·고용·금리 발표)", "go:econ"],
@@ -1341,6 +1342,7 @@ async function render(force) {
     case "signals": return renderSignals(force);
     case "index": return renderIndex();
     case "lows": return renderLows();
+    case "bonds": return renderBonds();
     case "settings": return renderSettings();
     case "compare": return renderCompare(a);
     case "discover": return renderDiscover();
@@ -1976,4 +1978,26 @@ async function renderLows() {
   }
   $("#app").innerHTML = h;
   $("#app").querySelectorAll(".srow").forEach(el => bindRow(el));
+}
+
+// 💵 채권 — 지금 금리(미국채·한국채), 회사채 등급별·빅테크, 채권 ETF, 사는 법
+async function renderBonds() {
+  setHeader("💵 채권", true);
+  $("#app").innerHTML = `<div class="sub">불러오는 중…</div>`;
+  const b = await data("bonds.json", 3600_000);
+  if (!b) { $("#app").innerHTML = `<div class="card sub">채권 데이터를 모으는 중이에요. 잠시 뒤 다시 열어 주세요.</div>`; return; }
+  const pc = v => v.toFixed(2) + "%";
+  const line = (label, o, sub) => `<div class="between" style="padding:6px 0"><div><div class="b">${label}</div>${sub ? `<div class="sub" style="font-size:11.5px">${sub}</div>` : ""}</div>${o ? `<div style="text-align:right"><span class="b" style="font-size:16px">${pc(o.v)}</span>${o.m1 != null ? ` <span style="font-size:12px;color:${o.v - o.m1 > 0 ? "#F04452" : "#3182F6"}">${(o.v - o.m1 >= 0 ? "+" : "") + (o.v - o.m1).toFixed(2)}</span>` : ""}</div>` : ""}</div>`;
+  const card = (title, inner, sub) => `<div class="card"><div class="b ac">${title}</div>${sub ? `<div class="sub" style="font-size:11.5px;margin-bottom:4px">${sub}</div>` : ""}${inner}</div>`;
+  let h = card("📊 지금 국채 금리", ["3개월", "2년", "10년", "30년"].map(k => line("🇺🇸 미국채 " + k, b.us?.[k])).join("") +
+    (b.kr10 ? line("🇰🇷 국고채 10년", b.kr10, "매달 1번 나오는 값 · " + b.kr10.d.slice(0, 7)) : ""), "오른쪽 작은 숫자 = 한 달 전보다 몇 %p 바뀌었는지");
+  h += card("🏢 미국 회사채 (신용등급별 평균)", [["AAA", "최우량"], ["AA", "우량"], ["A", "양호"], ["BBB", "투자등급 끝"], ["하이일드", "투기등급 (BB 이하)"]].map(([k, d]) => line(k, b.corp?.[k], d)).join(""));
+  h += card("💻 빅테크 회사채", [["마이크로소프트", "AAA", "AAA"], ["애플", "AA+", "AA"], ["알파벳(구글)", "AA+", "AA"], ["아마존", "AA", "AA"], ["메타", "AA-", "AA"], ["오라클", "BBB-", "BBB"]]
+    .map(([n, r, k]) => line(`${n} · ${r}`, b.corp?.[k], n === "오라클" ? "AI 투자로 빚이 늘어 실제론 평균보다 훨씬 높게 거래" : "")).join(""), "S&P 신용등급 · 수익률은 같은 등급 회사채 평균(대략)");
+  if (b.etf?.length) h += card("📦 채권 ETF (주식처럼 1주부터)", b.etf.map(e => `<div class="between" style="padding:6px 0"><div><div class="b">${esc(e.ko)}</div><div class="sub" style="font-size:11.5px">${esc(e.t.replace(".KS", ""))}</div></div><div style="text-align:right"><div class="b">${e.mk === "kr" ? Math.round(e.price).toLocaleString() + "원" : "$" + e.price.toFixed(2)}</div><div style="font-size:11.5px;color:${e.y1 >= 0 ? "#F04452" : "#3182F6"}">1년 ${(e.y1 >= 0 ? "+" : "") + e.y1.toFixed(1)}%</div></div></div>`).join(""));
+  h += card("🛒 사는 법", [["① 채권 ETF", "가장 쉬워요. 주식처럼 1주부터, 언제든 팔 수 있어요."],
+    ["② 증권사 앱 '채권' 메뉴", "미국채·회사채를 직접 사요. 토스증권은 100달러부터, 다른 곳은 보통 1,000달러부터. 만기까지 들고 있으면 약속한 이자와 원금을 받아요."],
+    ["③ 개인투자용 국채", "정부가 매달 청약을 받아요(10·20년). 만기까지 들고 있으면 가산금리와 분리과세 혜택."]].map(([a, d]) => `<div class="b" style="margin-top:6px">${a}</div><div class="sub">${d}</div>`).join("") +
+    `<div style="margin-top:10px">금리가 내리면 채권값은 올라요 — 장기채(TLT 등)는 많이, 단기채(SHY 등)는 조금 움직여요.</div><div class="sub" style="font-size:11.5px;margin-top:6px">세금: 직접 산 채권 이자 15.4% · 해외상장 ETF 매매차익 22%</div>`);
+  $("#app").innerHTML = h;
 }
