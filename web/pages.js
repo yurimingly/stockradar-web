@@ -1981,7 +1981,7 @@ async function renderLows() {
 }
 
 // 채권 금리 추이 그래프 — 미국채 2·10·30년, 회사채 AA·BBB, 국고채 10년 (주간 값)
-var bondRange = 1;
+var bondRange = 10;
 function bondChartHtml(b) {
   const S0 = [["미국채 2년", b.us?.["2년"], "#F59E0B"], ["미국채 10년", b.us?.["10년"], "#22D3EE"], ["미국채 30년", b.us?.["30년"], "#A78BFA"],
     ["회사채 AA", b.corp?.AA, "#34D399"], ["회사채 BBB", b.corp?.BBB, "#F472B6"], ["국고채 10년", b.kr10, "#F87171"]].filter(x => x[1]?.h?.length);
@@ -1995,7 +1995,7 @@ function bondChartHtml(b) {
   const yr = d => d.slice(0, bondRange > 1 ? 4 : 7).replace("-", ".");
   g += [from, new Date((t0 + t1) / 2).toISOString().slice(0, 10), to].map((d, i) => `<text x="${[L + 22, (L + W - R) / 2, W - R - 22][i]}" y="${H - 4}" font-size="9" fill="#8B8FA3" text-anchor="middle">${yr(d)}</text>`).join("");
   g += ser.map(([n, h, c]) => `<polyline fill="none" stroke="${c}" stroke-width="1.7" points="${h.map(p => X(p[0]).toFixed(1) + "," + Y(p[1]).toFixed(1)).join(" ")}"/>`).join("");
-  const chips = [[1, "1년"], [3, "3년"], [5, "5년"]].map(([k, l]) => `<button class="chip sm ${k === bondRange ? "on" : ""}" data-br="${k}">${l}</button>`).join("");
+  const chips = [[1, "1년"], [3, "3년"], [5, "5년"], [10, "10년"]].map(([k, l]) => `<button class="chip sm ${k === bondRange ? "on" : ""}" data-br="${k}">${l}</button>`).join("");
   const legend = ser.map(([n, h, c]) => { const d = h.at(-1)[1] - h[0][1]; return `<div class="between" style="padding:3px 0"><span><span style="color:${c}">━</span> ${n}</span><span class="small"><b>${h.at(-1)[1].toFixed(2)}%</b> <span style="color:${d > 0 ? "#F04452" : "#3182F6"}">${(d >= 0 ? "+" : "") + d.toFixed(2)}%p</span></span></div>`; }).join("");
   return `<div class="card" id="bondChart"><div class="between"><div class="b ac">📈 금리 추이</div><div class="chips">${chips}</div></div><svg viewBox="0 0 ${W} ${H}" style="width:100%;display:block;margin-top:6px">${g}</svg>${legend}<div class="sub" style="font-size:11px;margin-top:4px">오른쪽 %p = 이 기간 동안 바뀐 폭 · 금리가 오르면 채권값은 내려요</div></div>`;
 }
