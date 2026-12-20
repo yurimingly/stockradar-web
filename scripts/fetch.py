@@ -1724,7 +1724,7 @@ BOND_ETF = [("SHY", "미국 단기국채 1~3년", "us"), ("IEF", "미국 중기�
             ("439870.KS", "KODEX 국고채30년액티브", "kr"), ("148070.KS", "국고채10년 ETF", "kr")]
 def do_bonds():
     out_p = path("bonds.json"); old = load(out_p, {}) or {}
-    if old.get("at") and NOW - old["at"] / 1000 < 6 * 3600 and old.get("v") == 3: return old
+    if old.get("at") and NOW - old["at"] / 1000 < 6 * 3600 and old.get("v") == 4: return old
     if not FRED_KEY: return old
     import datetime as dt
     start = (dt.date.today() - dt.timedelta(days=10 * 366)).isoformat()   # 추이 그래프용 10년
@@ -1737,7 +1737,8 @@ def do_bonds():
         wk = {}   # 주마다 마지막 값만 (그래프용)
         for d, v in o: wk[dt.date.fromisoformat(d).isocalendar()[:2]] = [d, round(v, 2)]
         return {"d": d0, "v": round(v0, 2), "m1": ago(30), "y1": ago(365), "h": list(wk.values())}
-    res = {"at": int(NOW * 1000), "v": 3,
+    res = {"at": int(NOW * 1000), "v": 4,
+           "fx": ser("DEXKOUS"),   # 원/달러 환율 (달러채권은 환율도 같이 봐야 함)
            "us": {k: ser(sid) for k, sid in [("3개월", "DGS3MO"), ("2년", "DGS2"), ("10년", "DGS10"), ("30년", "DGS30")]},
            "kr10": ser("IRLTLT01KRM156N"),
            "corp": {k: ser(sid) for k, sid in [("AAA", "BAMLC0A1CAAAEY"), ("AA", "BAMLC0A2CAAEY"), ("A", "BAMLC0A3CAEY"), ("BBB", "BAMLC0A4CBBBEY"), ("하이일드", "BAMLH0A0HYM2EY")]},
