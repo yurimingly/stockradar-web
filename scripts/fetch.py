@@ -1724,18 +1724,20 @@ BOND_ETF = [("SHY", "미국 단기국채 1~3년", "us"), ("IEF", "미국 중기�
             ("439870.KS", "KODEX 국고채30년액티브", "kr"), ("148070.KS", "국고채10년 ETF", "kr")]
 def do_bonds():
     out_p = path("bonds.json"); old = load(out_p, {}) or {}
-    if old.get("at") and NOW - old["at"] / 1000 < 6 * 3600 and old.get("v") == 1: return old
+    if old.get("at") and NOW - old["at"] / 1000 < 6 * 3600 and old.get("v") == 2: return old
     if not FRED_KEY: return old
     import datetime as dt
-    start = (dt.date.today() - dt.timedelta(days=400)).isoformat()
+    start = (dt.date.today() - dt.timedelta(days=5 * 366)).isoformat()   # 추이 그래프용 5년
     def ser(sid):
         j = fred("series/observations", series_id=sid, observation_start=start) or {}
         o = [(x["date"], float(x["value"])) for x in j.get("observations", []) if x["value"] not in (".", "")]
         if not o: return None
         d0, v0 = o[-1]
         ago = lambda days: next((v for d, v in reversed(o) if d <= (dt.date.fromisoformat(d0) - dt.timedelta(days=days)).isoformat()), None)
-        return {"d": d0, "v": round(v0, 2), "m1": ago(30), "y1": ago(365)}
-    res = {"at": int(NOW * 1000), "v": 1,
+        wk = {}   # 주마다 마지막 값만 (그래프용)
+        for d, v in o: wk[dt.date.fromisoformat(d).isocalendar()[:2]] = [d, round(v, 2)]
+        return {"d": d0, "v": round(v0, 2), "m1": ago(30), "y1": ago(365), "h": list(wk.values())}
+    res = {"at": int(NOW * 1000), "v": 2,
            "us": {k: ser(sid) for k, sid in [("3개월", "DGS3MO"), ("2년", "DGS2"), ("10년", "DGS10"), ("30년", "DGS30")]},
            "kr10": ser("IRLTLT01KRM156N"),
            "corp": {k: ser(sid) for k, sid in [("AAA", "BAMLC0A1CAAAEY"), ("AA", "BAMLC0A2CAAEY"), ("A", "BAMLC0A3CAEY"), ("BBB", "BAMLC0A4CBBBEY"), ("하이일드", "BAMLH0A0HYM2EY")]},
