@@ -1999,6 +1999,33 @@ function bondChartHtml(b) {
   const legend = ser.map(([n, h, c]) => { const d = h.at(-1)[1] - h[0][1]; return `<div class="between" style="padding:3px 0"><span><span style="color:${c}">━</span> ${n}</span><span class="small"><b>${h.at(-1)[1].toFixed(2)}%</b> <span style="color:${d > 0 ? "#F04452" : "#3182F6"}">${(d >= 0 ? "+" : "") + d.toFixed(2)}%p</span></span></div>`; }).join("");
   return `<div class="card" id="bondChart"><div class="between"><div class="b ac">📈 금리 추이</div><div class="chips">${chips}</div></div><svg viewBox="0 0 ${W} ${H}" style="width:100%;display:block;margin-top:6px">${g}</svg>${legend}<div class="sub" style="font-size:11px;margin-top:4px">오른쪽 %p = 이 기간 동안 바뀐 폭 · 금리가 오르면 채권값은 내려요</div></div>`;
 }
+// 💱 달러채권·환율 — 원/달러 환율 그래프(10년 평균선), 비싼지 싼지 신호등, 원화 기준 성적, 환율별 예시
+var fxRange = 10;
+function fxHtml(b) {
+  const fx = b.fx; if (!fx?.h?.length) return "";
+  const all = fx.h, from = new Date(Date.now() - fxRange * 365.25 * 86400_000).toISOString().slice(0, 10), h = all.filter(p => p[0] >= from);
+  const avg10 = all.reduce((a, p) => a + p[1], 0) / all.length, rank = all.filter(p => p[1] <= fx.v).length / all.length;
+  const sig = rank >= 0.8 ? ["🔴", "환율 높음 — 지금 달러 사기엔 비싼 편", "#F04452"] : rank <= 0.2 ? ["🟢", "환율 낮음 — 달러 사기 좋은 편", "#22C55E"] : ["🟡", "보통 수준", "#F59E0B"];
+  const vs = h.map(p => p[1]).concat(avg10), lo = Math.min(...vs) * 0.99, hi = Math.max(...vs) * 1.01;
+  const W = 340, H = 180, L = 4, R = 40, T = 8, B = H - 18, t0 = Date.parse(h[0][0]), t1 = Date.parse(h.at(-1)[0]);
+  const X = d => L + (Date.parse(d) - t0) / (t1 - t0 || 1) * (W - L - R), Y = v => T + (hi - v) / (hi - lo) * (B - T);
+  let g = ""; for (let k = 0; k <= 3; k++) { const v = lo + (hi - lo) * k / 3; g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#2c2f3b"/><text x="${W - R + 3}" y="${Y(v) + 3}" font-size="9" fill="#8B8FA3">${Math.round(v).toLocaleString()}</text>`; }
+  g += `<line x1="${L}" x2="${W - R}" y1="${Y(avg10)}" y2="${Y(avg10)}" stroke="#8B8FA3" stroke-dasharray="4 3"/><text x="${L + 2}" y="${Y(avg10) - 3}" font-size="9" fill="#8B8FA3">10년 평균 ${Math.round(avg10).toLocaleString()}</text>`;
+  g += [h[0][0], h.at(-1)[0]].map((d, i) => `<text x="${i ? W - R - 22 : L + 22}" y="${H - 4}" font-size="9" fill="#8B8FA3" text-anchor="middle">${d.slice(0, fxRange > 1 ? 4 : 7).replace("-", ".")}</text>`).join("");
+  g += `<polyline fill="none" stroke="#FBBF24" stroke-width="1.8" points="${h.map(p => X(p[0]).toFixed(1) + "," + Y(p[1]).toFixed(1)).join(" ")}"/>`;
+  const chips = [[1, "1년"], [5, "5년"], [10, "10년"]].map(([k, l]) => `<button class="chip sm ${k === fxRange ? "on" : ""}" data-fr="${k}">${l}</button>`).join("");
+  const ief = b.etf?.find(e => e.t === "IEF"), fy1 = fx.y1 ? (fx.v / fx.y1 - 1) * 100 : null;
+  const krw = ief && fy1 != null ? ((1 + ief.y1 / 100) * (1 + fy1 / 100) - 1) * 100 : null;
+  const y = b.us?.["10년"]?.v ?? 5, sc = f => ((1 + y / 100) * (1 + f / 100) - 1) * 100;
+  const c = v => v >= 0 ? "#F04452" : "#3182F6", f1 = v => (v >= 0 ? "+" : "") + v.toFixed(1) + "%";
+  return `<div class="card"><div class="between"><div class="b ac">💱 달러채권 · 환율</div><div class="chips">${chips}</div></div>
+    <div class="between" style="margin-top:6px"><div><div class="b" style="font-size:22px">${fx.v.toLocaleString(undefined, { maximumFractionDigits: 1 })}원</div><div class="sub" style="font-size:11.5px">1달러 · ${fx.d}</div></div>
+    <div style="text-align:right"><div class="b" style="color:${sig[2]}">${sig[0]} ${sig[1]}</div><div class="sub" style="font-size:11.5px">10년 중 ${Math.round(rank * 100)}% 위치</div></div></div>
+    <svg viewBox="0 0 ${W} ${H}" style="width:100%;display:block;margin-top:6px">${g}</svg>
+    ${krw != null ? `<div class="between" style="padding:6px 0;border-top:1px solid var(--line);margin-top:6px"><span>최근 1년 미국 중기국채(IEF)</span><span class="small">달러 <b style="color:${c(ief.y1)}">${f1(ief.y1)}</b> · 환율 <b style="color:${c(fy1)}">${f1(fy1)}</b> → 원화 <b style="color:${c(krw)}">${f1(krw)}</b></span></div>` : ""}
+    <div class="sub" style="font-size:12px;margin-top:6px">달러채권 1년(금리 ${y.toFixed(1)}%) 들고 있을 때 원화 기준</div>
+    ${[[-10, "환율 10% 내리면"], [0, "환율 그대로"], [10, "환율 10% 오르면"]].map(([f, l]) => `<div class="between" style="padding:3px 0"><span>${l}</span><b style="color:${c(sc(f))}">${f1(sc(f))}</b></div>`).join("")}</div>`;
+}
 // 💵 채권 — 지금 금리(미국채·한국채), 회사채 등급별·빅테크, 채권 ETF, 사는 법
 async function renderBonds() {
   setHeader("💵 채권", true);
@@ -2011,6 +2038,7 @@ async function renderBonds() {
   let h = card("📊 지금 국채 금리", ["3개월", "2년", "10년", "30년"].map(k => line("🇺🇸 미국채 " + k, b.us?.[k])).join("") +
     (b.kr10 ? line("🇰🇷 국고채 10년", b.kr10, "매달 1번 나오는 값 · " + b.kr10.d.slice(0, 7)) : ""), "오른쪽 작은 숫자 = 한 달 전보다 몇 %p 바뀌었는지");
   h += bondChartHtml(b);
+  h += fxHtml(b);
   h += card("🏢 미국 회사채 (신용등급별 평균)", [["AAA", "최우량"], ["AA", "우량"], ["A", "양호"], ["BBB", "투자등급 끝"], ["하이일드", "투기등급 (BB 이하)"]].map(([k, d]) => line(k, b.corp?.[k], d)).join(""));
   h += card("💻 빅테크 회사채", [["마이크로소프트", "AAA", "AAA"], ["애플", "AA+", "AA"], ["알파벳(구글)", "AA+", "AA"], ["아마존", "AA", "AA"], ["메타", "AA-", "AA"], ["오라클", "BBB-", "BBB"]]
     .map(([n, r, k]) => line(`${n} · ${r}`, b.corp?.[k], n === "오라클" ? "AI 투자로 빚이 늘어 실제론 평균보다 훨씬 높게 거래" : "")).join(""), "S&P 신용등급 · 수익률은 같은 등급 회사채 평균(대략)");
@@ -2021,4 +2049,5 @@ async function renderBonds() {
     `<div style="margin-top:10px">금리가 내리면 채권값은 올라요 — 장기채(TLT 등)는 많이, 단기채(SHY 등)는 조금 움직여요.</div><div class="sub" style="font-size:11.5px;margin-top:6px">세금: 직접 산 채권 이자 15.4% · 해외상장 ETF 매매차익 22%</div>`);
   $("#app").innerHTML = h;
   $("#app").querySelectorAll("[data-br]").forEach(x => x.onclick = () => { bondRange = +x.dataset.br; renderBonds(); });
+  $("#app").querySelectorAll("[data-fr]").forEach(x => x.onclick = () => { fxRange = +x.dataset.fr; renderBonds(); });
 }
